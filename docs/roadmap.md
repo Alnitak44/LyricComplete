@@ -55,6 +55,7 @@
 
 ### 1.0 发布
 
+- **正式发行前必须更换临时 Worker 自定义域 `lyriccomplete.nayo.indevs.in`**（借用 `nayo.indevs.in` 子域，用户反馈剩余日期不多）：换用正式域名，并同步改 `SettingsKeys.WORKER_HOST`、`worker/wrangler.toml` 的 routes 与 README。
 - 正式包名（不再用 `dev.lyricpatch.probe`），固定 release keystore 与签名校验。
 - 版本更新检查（只提示，不自动安装）。
 - 文档站：安装、作用域、设置、常见问题、数据规范。
