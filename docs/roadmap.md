@@ -1,6 +1,6 @@
 # 路线图与待确认事项
 
-更新：2026-12-15 · 客户端 0.2.12
+更新：2026-12-15 · 客户端 0.2.13
 
 ## 已定的核心约束
 
@@ -12,6 +12,7 @@
 
 ## 已完成
 
+- 0.2.13：修复 0.2.12 无轴歌词提示不显示（原文已保留）。在 `v0` 生成 `LyricInfo` 后检查 `getSortLines()` 是否含提示文本；缺失时把提示作为一条普通无时间轴 `CommonLyricLine(notice, 0, Integer.MAX_VALUE)` 插入（系统「该歌词不支持自动滚动」行之后），原文行不动；提示/刷新日志改为 info 级。
 - 0.2.12：修复上报提示把无轴歌词“顶掉”的问题。原实现给无轴（不滚动）歌词前加了 `[00:00.00]` 时间轴提示，网易云 `y.G` 只要看到任何带时间轴的行就把整首判为滚动歌词（isUnscroll=false），不带时间轴的原歌词全部被丢弃。现在无轴歌词的提示改为普通无时间轴文本行（`LyricsCodec.prependPlainNotice`），原文保留。提示只存在于内存显示副本（`buildNoticeCopy`），不落盘。
 - 0.2.11：移除歌词备份。改写 `LrcCache` / `LyriconDownload` 前不再复制 `.orig` 到 `LyricPatch/backup/`；要恢复原歌词，删掉被改写的歌词文件，网易云会重新获取。
 - Worker 防滥用（2026-12-15，无客户端改动）：`/report` 每 IP 每分钟 6 次、每 IP 每天 20 次、全站每天 200 次预算（Durable Object `RateGuard`，日计数落 DO 存储）；上报前用网易云歌曲接口校验 ID 真实存在（缓存 24h），假 ID 404；已有请求 / 已有歌词返回 duplicate / already，不重复写；请求体 >1KB 返回 413；`/report` 不再放开 CORS；`/admin/api/login` 每 IP 每分钟 10 次；`/lyrics` 缓存未命中回源时也计数（每 IP 每分钟 60 次、全站每天 30000 次）。阈值在 `worker/wrangler.toml` 的 `[vars]`。

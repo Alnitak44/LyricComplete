@@ -8,6 +8,7 @@ import android.os.Looper;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
@@ -15,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
@@ -41,6 +43,8 @@ final class LyricPatchEngine {
     private static volatile Class<?> sManagerClass;
     private static volatile Class<?> sStateClass;
     private static volatile Class<?> sLyricInfoClass;
+    private static volatile Class<?> sCommonLyricLineClass;
+    private static volatile Constructor<?> sCommonLyricLineCtor;
     private static volatile boolean sInstalled;
 
     private static volatile long sCurrentId = -1L;
@@ -80,6 +84,14 @@ final class LyricPatchEngine {
         } catch (Throwable t) {
             LpLog.error("init lyric classes", t);
             return;
+        }
+        try {
+            sCommonLyricLineClass = Class.forName(
+                    "com.netease.cloudmusic.meta.CommonLyricLine", false, loader);
+            sCommonLyricLineCtor = sCommonLyricLineClass.getConstructor(
+                    String.class, int.class, int.class);
+        } catch (Throwable t) {
+            LpLog.error("init notice line class", t);
         }
 
         CommunityRepository.get().setListener(new CommunityRepository.Listener() {
@@ -320,8 +332,11 @@ final class LyricPatchEngine {
             Object info = XposedBridge.invokeOriginalMethod(
                     param.method, param.thisObject, new Object[]{noticed, state});
             if (info != null) {
+                boolean adjusted = ensureNoticeLine(info, LyricsCodec.NOTICE_REPORTED);
                 param.setResult(info);
-                LpLog.debug(settings, "report notice shown id=" + id);
+                LpLog.info("report notice shown id=" + id
+                        + " lines=" + sortLineCount(info)
+                        + " adjusted=" + adjusted);
             }
         } catch (Throwable t) {
             LpLog.error("showReportedNotice", t);
@@ -334,7 +349,7 @@ final class LyricPatchEngine {
      */
     private static void refreshReportedNotice(long musicId) {
         try {
-            LpLog.debug(ModuleSettings.load(), "report notice refresh id=" + musicId
+            LpLog.info("report notice refresh id=" + musicId
                     + " currentId=" + sCurrentId + " stateId=" + sLastStateId
                     + " officialId=" + sLastOfficialDataId
                     + " hasOfficial=" + (sLastOfficialData != null));
@@ -366,10 +381,74 @@ final class LyricPatchEngine {
             if (info == null) {
                 return;
             }
+            boolean adjusted = ensureNoticeLine(info, LyricsCodec.NOTICE_REPORTED);
             publishLyricInfo(manager, info, musicId);
-            LpLog.info("report notice shown after report id=" + musicId);
+            LpLog.info("report notice shown after report id=" + musicId
+                    + " lines=" + sortLineCount(info)
+                    + " adjusted=" + adjusted);
         } catch (Throwable t) {
             LpLog.error("refreshReportedNotice", t);
+        }
+    }
+
+    /**
+     * Makes the notice the first line of the rendered list. Unscrolling
+     * lyrics have every line in the 0..MAX time range, so the lyric view
+     * always highlights list index 0: the parser puts its built-in
+     * "该歌词不支持自动滚动" line there and a plain notice stays on index 1,
+     * invisible in single-line lyric areas (歌词栏). After the normal parse
+     * we look for the notice line and move it to index 0; if the parser
+     * dropped it we add it as an untimed CommonLyricLine with the same
+     * 0..MAX range. All original lines stay in the list untouched.
+     */
+    private static boolean ensureNoticeLine(Object info, String notice) {
+        try {
+            if (info == null || sLyricInfoClass == null || sCommonLyricLineCtor == null) {
+                return false;
+            }
+            Method getSortLines = sLyricInfoClass.getMethod("getSortLines");
+            Object raw = getSortLines.invoke(info);
+            if (!(raw instanceof List)) {
+                return false;
+            }
+            @SuppressWarnings("unchecked")
+            List<Object> lines = (List<Object>) raw;
+            Method getContent = sCommonLyricLineClass.getMethod("getContent");
+            int found = -1;
+            for (int i = 0; i < lines.size(); i++) {
+                Object line = lines.get(i);
+                if (line == null) {
+                    continue;
+                }
+                Object content = getContent.invoke(line);
+                if (content != null && content.toString().contains(notice)) {
+                    found = i;
+                    break;
+                }
+            }
+            if (found == 0) {
+                return false;
+            }
+            if (found > 0) {
+                Object line = lines.remove(found);
+                lines.add(0, line);
+                return true;
+            }
+            Object line = sCommonLyricLineCtor.newInstance(notice, 0, Integer.MAX_VALUE);
+            lines.add(0, line);
+            return true;
+        } catch (Throwable t) {
+            LpLog.error("ensureNoticeLine", t);
+            return false;
+        }
+    }
+
+    private static int sortLineCount(Object info) {
+        try {
+            Object raw = sLyricInfoClass.getMethod("getSortLines").invoke(info);
+            return raw instanceof List ? ((List<?>) raw).size() : -1;
+        } catch (Throwable t) {
+            return -1;
         }
     }
 
