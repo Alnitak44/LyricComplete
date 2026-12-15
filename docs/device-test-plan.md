@@ -5,7 +5,7 @@
 
 设备：realme RMX5010（Android 16 / SDK 36），LSPosed 2.2.0，网易云音乐 9.5.81（9005081）。
 
-APK：`D:\项目\X-网易云音乐歌词补全\app\build\lyricpatch-0.2.1.apk`
+APK：`D:\项目\X-网易云音乐歌词补全\dist\archive\lyricpatch-0.2.1.apk`
 
 - 大小 37411 字节
 - SHA-256 `8002EC20EFB06237FD7B0C18FE09C273A56A72455A560FDB929F29D5C26DFC16`
@@ -14,7 +14,7 @@ APK：`D:\项目\X-网易云音乐歌词补全\app\build\lyricpatch-0.2.1.apk`
 ## 0. 连接设备后先做的只读检查
 
 1. `adb devices -l` 确认设备在线。
-2. `adb install -r app\build\lyricpatch-0.2.1.apk`（只替换模块本体，不触碰网易云数据）。
+2. `adb install -r dist\archive\lyricpatch-0.2.1.apk`（只替换模块本体，不触碰网易云数据）。
 3. `adb shell am start -n dev.lyricpatch.probe/.SettingsActivity` 打开设置页，确认界面正常。
 4. 查看 `files/LyricPatch/logs/lyricpatch.log`，确认有 `module loaded version=0.2.1`。
 5. 确认 `files/LrcCache/3391772362` 的当前字节数（应为 1183，weight 0）。

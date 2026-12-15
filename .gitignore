@@ -1,6 +1,11 @@
-# build output and signing material
-app/build/
-/probe/
+# build output and signing material (not in version control)
+/build/
+/dist/
+/app/build/
+/app/build-settings-check/
+/app/signing/
+/archive/
+/secrets/
 *.apk
 *.idsig
 *.keystore
@@ -8,8 +13,7 @@ app/build/
 *.class
 
 # research material and local samples (not redistributed)
-/_research/
-/样本/
+/materials/
 
 # editor / OS
 .idea/

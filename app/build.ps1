@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $scriptRoot = $PSScriptRoot
 Set-Location -LiteralPath $scriptRoot
+$root = Split-Path -Parent $scriptRoot
 $project = '.'
 if ($env:ANDROID_SDK_ROOT) { $sdk = $env:ANDROID_SDK_ROOT }
 elseif ($env:ANDROID_HOME) { $sdk = $env:ANDROID_HOME }
@@ -13,19 +14,19 @@ $androidJar = Join-Path $sdk 'platforms\android-36\android.jar'
 $javac = Join-Path $javaHome 'bin\javac.exe'
 $jar = Join-Path $javaHome 'bin\jar.exe'
 $keytool = Join-Path $javaHome 'bin\keytool.exe'
-$output = Join-Path $project 'build'
+$output = Join-Path $root 'build'
 $classes = Join-Path $output 'classes'
 $dexDir = Join-Path $output 'dex'
 $stubs = Join-Path $output 'stubs'
 $stubsJar = Join-Path $output 'xposed-api-stubs.jar'
 $aligned = Join-Path $output 'lyricpatch-aligned.apk'
 $unsigned = Join-Path $output 'lyricpatch-unsigned.apk'
-$signed = Join-Path $output 'lyricpatch-0.2.7.apk'
-$keystore = Join-Path $output 'probe-debug.keystore'
+$signed = Join-Path $root 'dist\lyricpatch-0.2.7.apk'
+$keystore = Join-Path $root 'app\signing\probe-debug.keystore'
 
 Remove-Item -LiteralPath $classes, $dexDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $stubs -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $classes, $dexDir, $stubs | Out-Null
+New-Item -ItemType Directory -Force -Path $classes, $dexDir, $stubs, (Split-Path -Parent $signed), (Split-Path -Parent $keystore) | Out-Null
 
 & $javac `
     -encoding UTF-8 `

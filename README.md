@@ -27,6 +27,12 @@
 | 路径 | 内容 |
 |---|---|
 | `app/` | LSPosed 模块源码、资源、`build.ps1` |
+| `app/signing/` | 开发签名 keystore（本地，不入库） |
+| `dist/` | 打包产物 APK；旧版本在 `dist/archive/`（不入库） |
+| `build/` | 编译中间产物（不入库） |
+| `materials/` | 本地素材：`samples/` 歌词样本、`research/` 反编译与调研（不入库） |
+| `archive/` | 旧版 0.1.0 探针工程（不入库） |
+| `secrets/` | 本地凭据（不入库） |
 | `data/<shard>/<id>.lrc` | 社区歌词（普通 LRC 文本）；`shard` 为 `musicId % 100` 的两位补零 |
 | `requests/<id>.json` | 自动上报生成的待补请求 |
 | `scripts/validate.py` | 数据校验器（CI 与本地共用） |
@@ -97,7 +103,7 @@
 .\app\build.ps1
 ```
 
-脚本默认使用 `D:\项目\A-工具` 下的 JDK 与 SDK，可用 `JAVA_HOME` / `ANDROID_SDK_ROOT` 覆盖。产物在 `app/build/lyricpatch-0.2.7.apk`。签名 keystore 与构建产物不入库。
+脚本默认使用 `D:\项目\A-工具` 下的 JDK 与 SDK，可用 `JAVA_HOME` / `ANDROID_SDK_ROOT` 覆盖。中间产物在 `build/`，APK 产物在 `dist/lyricpatch-0.2.7.apk`。签名 keystore（`app/signing/probe-debug.keystore`）与构建产物不入库。
 
 ## 文档
 
