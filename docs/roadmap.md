@@ -1,0 +1,64 @@
+# 路线图与待确认事项
+
+更新：2026-12-15 · 客户端 0.2.2
+
+## 已定的核心约束
+
+- 只补官方缺漏：官方逐字（2）不动、官方普通滚动（1）不动；只有官方确定为 0（无歌词 / 不滚动 / 纯文本 / 纯音乐占位）才查社区。
+- 本地权重只作为「官方缓存结果」的快速判据；本地文件不存在、加载中、错误（-1）不当作 0。
+- 社区只存带轴基础歌词（`lines` + 可选 `words`），LRC / YRC / 网易 JSON / 词幕 JSON 都由本地生成。
+- 默认不写 `LyriconDownload/`；设置里单独开关「同时写入词幕文件」。
+- 社区数据完全放 GitHub：`data/<id % 100 两位>/<id>.json`；`requests/<id>.json` 存待补请求。
+
+## 已完成
+
+- 0.2.0：真机主链路验证通过。3391772362（官方权重 0）→ 本地社区稿 → `LrcCache` 写盘 → 网易云歌词页滚动并高亮。
+- 0.2.1：诊断日志改写到 `files/LyricPatch/logs/lyricpatch.log`；设置页尝试修复 prefs 权限（待真机复验）。
+- 0.2.2：默认社区源指向本仓库 `data/{shard}/{id}.json`；`{shard}` 占位符；可选「自动上报」：官方权重 0 且社区查无结果时上报数字音乐 ID（`ReportClient` → Worker `/report` → `requests/<id>.json`）；设置页新增开关与上报地址；仓库、CI 校验器、Schema、Worker 已建立。
+
+## 下一步
+
+### 0.2.x 收尾（需要手机接回）
+
+- 0.2.2 真机验证：设置页新增项、prefs 权限修复、默认 GitHub 源、自动上报（需先部署 Worker 才能收到）。
+- 验证网络 404 被判为确定性未命中才会触发上报；超时 / 5xx 不上报。
+- 观察写入后网易云后续请求是否覆盖缓存、重启后是否仍生效。
+- 验证 `write_lyricon` 打开后 `LyriconDownload/<id>` 生成并被词幕读取。
+
+### 0.3 稳定性
+
+- 版本适配：hook 点（`module.lyric.e#k0/S/v0`、`LyricData` 字段）启动时探测，缺字段就禁用对应功能而不是崩。
+- 处理异步晚到：`refreshIfCurrent` 的 `o0` 在 listener 已清空时是 no-op，需确认是否要强制重新走一次加载。
+- 明确逐字（yrc）在 `v0` 的启用条件（`e$d.f74334h`），确认社区权重 2 的实际显示路径。
+- 设置项：手动刷新、单曲停用、日志导出。
+- 客户端解析 GitHub raw 失败时的重试策略（当前失败 TTL 30 秒）。
+
+### 0.4 社区运营
+
+- 投稿：PR + CI 校验 + 维护者审核；Issue 模板收集没有能力提交 PR 的请求。
+- 审核：抽检时间轴、对比官方原文、处理恶意稿件；保留 git 历史即可回滚。
+- 角色：先维护者一人 + 邀请制贡献者。
+- 可考虑：给 `requests/` 打标签的 bot、按月份归档已关闭请求。
+
+### 0.5 数据量与可用性
+
+- GitHub 仓库单文件 2 MB 上限足够（单首歌词通常 5–100 KB），全仓库建议控制在 1 GB 内。
+- 若 raw.githubusercontent.com 访问慢：部署 `worker/` 代理（`/lyrics/<id>.json`）。
+- 若上报量过大：Cloudflare Rate Limiting 或 Worker 内加 token（`REPORT_TOKEN`）。
+- 可选索引文件 / manifest 以减少 404（目前不必要）。
+
+### 1.0 发布
+
+- 正式包名（不再用 `dev.lyricpatch.probe`），固定 release keystore 与签名校验。
+- 版本更新检查（只提示，不自动安装）。
+- 文档站：安装、作用域、设置、常见问题、数据规范。
+
+## 尚不明确 / 待验证
+
+1. 写 `LrcCache` 后，网易云下一次 `S` 回来的是 `Version_Not_Update` 还是会覆盖（当前 S 的 after hook 会再次替换成社区稿）。
+2. 网易云升级后 `e` 类与 `LyricData` 字段是否还在（需版本适配表）。
+3. 词幕（Lyricon）读 `LyriconDownload` 的时机，以及写该目录是否会影响它自身的缓存。
+4. 社区稿的 `lrcVersion/yrcVersion` 取值是否影响网易云的「歌词版本」判断（当前用 1）。
+5. 多设备 / 多进程（`:nim_coexist_core` 已忽略）是否有其它歌词入口。
+6. 0.2.2 设置页的 prefs 权限修复是否真的生效（0.2.0 实测需手动 chmod 644）。
+7. 默认 GitHub raw 源在当前网络环境是否可达；不可达时需要用户改填 Worker 地址。

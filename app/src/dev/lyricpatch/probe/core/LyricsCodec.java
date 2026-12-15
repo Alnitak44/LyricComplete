@@ -1,0 +1,652 @@
+package dev.lyricpatch.probe.core;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Converts community lyric payloads into the formats expected by NetEase Cloud Music
+ * and Lyricon, and inspects NetEase's cached LyricData JSON.
+ */
+public final class LyricsCodec {
+    public static final int MAX_INPUT_CHARS = 2 * 1024 * 1024;
+    public static final int MAX_LINES = 5000;
+    private static final int MAX_WORDS_PER_LINE = 2000;
+
+    private static final Pattern LRC_TIME_LINE = Pattern.compile(
+            "^\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\](.*)$");
+    private static final Pattern YRC_TIME_LINE = Pattern.compile(
+            "^\\[(\\d+),(\\d+)\\](.*)$");
+    private static final Pattern YRC_WORD_TAG = Pattern.compile(
+            "\\((\\d+),(\\d+),(\\d+)\\)");
+
+    private LyricsCodec() {
+    }
+
+    public static final class FormatException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        public FormatException(String message) {
+            super(message);
+        }
+
+        public FormatException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
+     * Parses a community payload.
+     *
+     * Preferred schema:
+     *   {"musicId":123,"lines":[{"start":0,"end":1800,"text":"...","words":[
+     *      {"start":0,"end":600,"text":"..."}]}],
+     *    "translation":[{"start":0,"text":"..."}],"romanization":[...]}
+     *
+     * Raw NetEase-style {@code lrc}/{@code yrc} strings are accepted as a compatibility fallback.
+     */
+    public static LyricsDocument parseCommunity(long requestedId, String json)
+            throws FormatException {
+        if (json == null) {
+            throw new FormatException("community payload is null");
+        }
+        if (json.length() > MAX_INPUT_CHARS) {
+            throw new FormatException("community payload is too large: " + json.length());
+        }
+        String cleaned = stripBom(json).trim();
+        if (cleaned.isEmpty()) {
+            throw new FormatException("community payload is empty");
+        }
+
+        final JSONObject obj;
+        try {
+            obj = new JSONObject(cleaned);
+        } catch (JSONException e) {
+            throw new FormatException("community payload is not valid JSON", e);
+        }
+
+        if (obj.has("musicId") && !obj.isNull("musicId")) {
+            long musicId = readLong(obj, "musicId", Long.MIN_VALUE);
+            if (musicId == Long.MIN_VALUE) {
+                throw new FormatException("musicId is not a number");
+            }
+            if (musicId != requestedId) {
+                throw new FormatException("musicId mismatch: expected " + requestedId
+                        + " but was " + musicId);
+            }
+        }
+        if (obj.optBoolean("pureMusic", false)) {
+            throw new FormatException("community payload is marked pureMusic");
+        }
+
+        String source = textOrEmpty(obj, "source");
+        if (source.isEmpty()) {
+            source = "community";
+        }
+        int version = (int) readLong(obj, "version", 1L);
+
+        JSONArray lines = obj.optJSONArray("lines");
+        if (lines != null) {
+            return parseStructuredLines(requestedId, obj, lines, source, version);
+        }
+        return parseRawStrings(requestedId, obj, source, version);
+    }
+
+    private static LyricsDocument parseStructuredLines(long requestedId, JSONObject obj,
+                                                        JSONArray lines, String source,
+                                                        int version)
+            throws FormatException {
+        if (lines.length() == 0) {
+            throw new FormatException("lines is empty");
+        }
+        if (lines.length() > MAX_LINES) {
+            throw new FormatException("too many lines: " + lines.length());
+        }
+
+        List<Line> parsed = new ArrayList<>(lines.length());
+        for (int i = 0; i < lines.length(); i++) {
+            Object rawLine = lines.opt(i);
+            if (!(rawLine instanceof JSONObject)) {
+                throw new FormatException("lines[" + i + "] is not an object");
+            }
+            JSONObject lineObject = (JSONObject) rawLine;
+            Line line = new Line();
+            line.start = readLong(lineObject, "start", Long.MIN_VALUE);
+            line.end = readLong(lineObject, "end", Long.MIN_VALUE);
+            line.text = sanitizeInlineText(textOrEmpty(lineObject, "text")).trim();
+
+            JSONArray wordsArray = lineObject.optJSONArray("words");
+            if (wordsArray != null) {
+                if (wordsArray.length() > MAX_WORDS_PER_LINE) {
+                    throw new FormatException("too many words in line " + i);
+                }
+                for (int j = 0; j < wordsArray.length(); j++) {
+                    Object rawWord = wordsArray.opt(j);
+                    if (!(rawWord instanceof JSONObject)) {
+                        continue;
+                    }
+                    JSONObject wordObject = (JSONObject) rawWord;
+                    Word word = new Word();
+                    word.start = readLong(wordObject, "start", Long.MIN_VALUE);
+                    word.end = readLong(wordObject, "end", Long.MIN_VALUE);
+                    word.text = sanitizeInlineText(textOrEmpty(wordObject, "text"));
+                    if (word.start < 0 || word.text.isEmpty()) {
+                        continue;
+                    }
+                    line.words.add(word);
+                }
+                Collections.sort(line.words, new Comparator<Word>() {
+                    @Override
+                    public int compare(Word left, Word right) {
+                        return Long.compare(left.start, right.start);
+                    }
+                });
+            }
+
+            if (line.text.isEmpty() && !line.words.isEmpty()) {
+                StringBuilder joined = new StringBuilder();
+                for (Word word : line.words) {
+                    joined.append(word.text);
+                }
+                line.text = joined.toString().trim();
+            }
+            if (line.text.isEmpty()) {
+                continue;
+            }
+            if (line.start < 0) {
+                long minWordStart = Long.MAX_VALUE;
+                for (Word word : line.words) {
+                    minWordStart = Math.min(minWordStart, word.start);
+                }
+                if (minWordStart != Long.MAX_VALUE) {
+                    line.start = minWordStart;
+                }
+            }
+            if (line.start < 0) {
+                throw new FormatException("lines[" + i + "] has no start time");
+            }
+            parsed.add(line);
+        }
+
+        if (parsed.isEmpty()) {
+            throw new FormatException("lines has no usable timed text");
+        }
+        Collections.sort(parsed, new Comparator<Line>() {
+            @Override
+            public int compare(Line left, Line right) {
+                return Long.compare(left.start, right.start);
+            }
+        });
+
+        boolean hasWordTiming = false;
+        for (Line line : parsed) {
+            if (!line.words.isEmpty()) {
+                hasWordTiming = true;
+                break;
+            }
+        }
+
+        for (int i = 0; i < parsed.size(); i++) {
+            Line line = parsed.get(i);
+            if (line.end < line.start) {
+                long maxWordEnd = Long.MIN_VALUE;
+                for (Word word : line.words) {
+                    if (word.end >= word.start) {
+                        maxWordEnd = Math.max(maxWordEnd, word.end);
+                    }
+                }
+                if (maxWordEnd >= line.start) {
+                    line.end = maxWordEnd;
+                } else if (i + 1 < parsed.size() && parsed.get(i + 1).start > line.start) {
+                    line.end = parsed.get(i + 1).start;
+                } else {
+                    line.end = line.start + 1000L;
+                }
+            }
+            for (int j = 0; j < line.words.size(); j++) {
+                Word word = line.words.get(j);
+                if (word.end < word.start) {
+                    if (j + 1 < line.words.size()
+                            && line.words.get(j + 1).start >= word.start) {
+                        word.end = line.words.get(j + 1).start;
+                    } else {
+                        word.end = line.end;
+                    }
+                }
+            }
+        }
+
+        StringBuilder lrc = new StringBuilder();
+        StringBuilder yrc = new StringBuilder();
+        for (Line line : parsed) {
+            appendLine(lrc, formatLrcTimestamp(line.start) + line.text);
+            if (hasWordTiming) {
+                StringBuilder yrcLine = new StringBuilder();
+                yrcLine.append('[').append(line.start).append(',')
+                        .append(Math.max(0L, line.end - line.start)).append(']');
+                if (line.words.isEmpty()) {
+                    yrcLine.append('(').append(line.start).append(',')
+                            .append(Math.max(0L, line.end - line.start))
+                            .append(",0)").append(line.text);
+                } else {
+                    for (Word word : line.words) {
+                        yrcLine.append('(').append(word.start).append(',')
+                                .append(Math.max(0L, word.end - word.start))
+                                .append(",0)").append(word.text);
+                    }
+                }
+                appendLine(yrc, yrcLine.toString());
+            }
+        }
+
+        String translation = extractTimedOrString(obj, "translation",
+                "lrcTranslateLyric", "yrcTranslateLyric");
+        String romanization = extractTimedOrString(obj, "romanization",
+                "lrcRomeLyric", "yrcRomeLyric", "roma");
+        String lrcTranslation = firstNonEmpty(textOrEmpty(obj, "lrcTranslateLyric"), translation);
+        String yrcTranslation = firstNonEmpty(textOrEmpty(obj, "yrcTranslateLyric"), translation);
+        String lrcRomanization = firstNonEmpty(textOrEmpty(obj, "lrcRomeLyric"), romanization);
+        String yrcRomanization = firstNonEmpty(textOrEmpty(obj, "yrcRomeLyric"), romanization);
+
+        int weight = hasWordTiming ? 2 : 1;
+        return new LyricsDocument(requestedId, weight, lrc.toString(),
+                hasWordTiming ? yrc.toString() : "",
+                lrcTranslation, yrcTranslation,
+                lrcRomanization, yrcRomanization,
+                source, version, parsed.size());
+    }
+
+    private static LyricsDocument parseRawStrings(long requestedId, JSONObject obj,
+                                                   String source, int version)
+            throws FormatException {
+        String lrc = textOrEmpty(obj, "lrc");
+        String yrc = textOrEmpty(obj, "yrc");
+        int lrcLines = countLrcLines(lrc);
+        int yrcLines = countYrcLines(yrc);
+        boolean hasYrc = yrcLines > 0;
+        boolean hasLrc = lrcLines > 0;
+        if (!hasYrc && !hasLrc) {
+            throw new FormatException("payload has neither valid lrc nor valid yrc timing");
+        }
+
+        if (hasYrc && !hasLrc) {
+            lrc = yrcToLrc(yrc);
+            lrcLines = countLrcLines(lrc);
+        }
+        if (!hasYrc) {
+            yrc = "";
+        }
+        if (isPurePlaceholder(lrc)) {
+            throw new FormatException("payload is a pure-music placeholder");
+        }
+
+        String lrcTranslation = textOrEmpty(obj, "lrcTranslateLyric");
+        String yrcTranslation = textOrEmpty(obj, "yrcTranslateLyric");
+        String lrcRomanization = firstNonEmpty(textOrEmpty(obj, "lrcRomeLyric"),
+                textOrEmpty(obj, "roma"));
+        String yrcRomanization = textOrEmpty(obj, "yrcRomeLyric");
+
+        String translation = extractTimedOrString(obj, "translation",
+                "lrcTranslateLyric", "yrcTranslateLyric");
+        if (lrcTranslation.isEmpty()) {
+            lrcTranslation = translation;
+        }
+        if (yrcTranslation.isEmpty()) {
+            yrcTranslation = translation;
+        }
+        String romanization = extractTimedOrString(obj, "romanization",
+                "lrcRomeLyric", "yrcRomeLyric", "roma");
+        if (lrcRomanization.isEmpty()) {
+            lrcRomanization = romanization;
+        }
+        if (yrcRomanization.isEmpty()) {
+            yrcRomanization = romanization;
+        }
+
+        int weight = hasYrc ? 2 : 1;
+        int lineCount = hasYrc ? yrcLines : lrcLines;
+        return new LyricsDocument(requestedId, weight, lrc, yrc,
+                lrcTranslation, yrcTranslation,
+                lrcRomanization, yrcRomanization,
+                source, version, lineCount);
+    }
+
+    private static String extractTimedOrString(JSONObject obj, String arrayKey,
+                                                String... stringKeys)
+            throws FormatException {
+        for (String key : stringKeys) {
+            String value = textOrEmpty(obj, key);
+            if (!value.isEmpty()) {
+                return value;
+            }
+        }
+        if (obj.has(arrayKey) && !obj.isNull(arrayKey)) {
+            Object value = obj.opt(arrayKey);
+            if (value instanceof JSONArray) {
+                return formatTimedArray((JSONArray) value);
+            }
+            if (value instanceof String) {
+                return (String) value;
+            }
+        }
+        return "";
+    }
+
+    private static String formatTimedArray(JSONArray array) {
+        if (array == null || array.length() == 0) {
+            return "";
+        }
+        List<SimpleLine> lines = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            Object raw = array.opt(i);
+            if (!(raw instanceof JSONObject)) {
+                continue;
+            }
+            JSONObject item = (JSONObject) raw;
+            long start = readLong(item, "start", Long.MIN_VALUE);
+            String text = sanitizeInlineText(textOrEmpty(item, "text")).trim();
+            if (start < 0 || text.isEmpty()) {
+                continue;
+            }
+            lines.add(new SimpleLine(start, text));
+        }
+        Collections.sort(lines, new Comparator<SimpleLine>() {
+            @Override
+            public int compare(SimpleLine left, SimpleLine right) {
+                return Long.compare(left.start, right.start);
+            }
+        });
+        StringBuilder out = new StringBuilder();
+        for (SimpleLine line : lines) {
+            appendLine(out, formatLrcTimestamp(line.start) + line.text);
+        }
+        return out.toString();
+    }
+
+    /**
+     * Returns 2 for valid word-timed lyrics, 1 for valid scrolling lyrics,
+     * 0 for no lyrics / unscrolling text / pure music, -1 when unreadable.
+     */
+    public static int inspectOfficialWeight(String rawFileJson) {
+        if (rawFileJson == null) {
+            return -1;
+        }
+        String raw = stripBom(rawFileJson).trim();
+        if (raw.isEmpty() || raw.length() > MAX_INPUT_CHARS) {
+            return -1;
+        }
+        try {
+            JSONObject obj = new JSONObject(raw);
+            if (obj.optBoolean("pureMusic", false)) {
+                return 0;
+            }
+            if (obj.has("lyricValid") && !obj.optBoolean("lyricValid", true)) {
+                return 0;
+            }
+            String type = textOrEmpty(obj, "lyricInfoType");
+            if (type.contains("Lyric_Not_Collected") || type.contains("Lyric_No_Lyrics")
+                    || type.contains("Lyric_Error")) {
+                return 0;
+            }
+            String yrc = textOrEmpty(obj, "yrc");
+            int yrcVersion = (int) readLong(obj, "yrcVersion", 0L);
+            if (yrcVersion > 0 && countYrcLines(yrc) > 0) {
+                return 2;
+            }
+            String lrc = textOrEmpty(obj, "lrc");
+            int lrcVersion = (int) readLong(obj, "lrcVersion", 0L);
+            if (lrcVersion > 0 && countLrcLines(lrc) > 0) {
+                if (isPurePlaceholder(lrc)) {
+                    return 0;
+                }
+                return 1;
+            }
+            return 0;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    public static String toLyriconDownloadJson(LyricsDocument doc) throws FormatException {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("lrc", doc.getLrc());
+            root.put("lrcTranslateLyric", doc.getLrcTranslation());
+            root.put("yrc", doc.getYrc());
+            root.put("yrcTranslateLyric", doc.getYrcTranslation());
+            root.put("pureMusic", false);
+            root.put("musicId", doc.getMusicId());
+            root.put("roma", firstNonEmpty(doc.getLrcRomanization(), doc.getYrcRomanization()));
+            return root.toString();
+        } catch (JSONException e) {
+            throw new FormatException("failed to serialize LyriconDownload JSON", e);
+        }
+    }
+
+    public static String toLrcCacheJson(LyricsDocument doc) throws FormatException {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("briefDesc", "");
+            root.put("karaokeLyric", "");
+            root.put("karaokeVersion", 0);
+            root.put("lrc", doc.getLrc());
+            root.put("lrcRomeLyric", doc.getLrcRomanization());
+            root.put("lrcRomeVersion", doc.getLrcRomanization().isEmpty() ? 0 : 1);
+            root.put("lrcTranslateLyric", doc.getLrcTranslation());
+            root.put("lrcTranslateVersion", doc.getLrcTranslation().isEmpty() ? 0 : 1);
+            root.put("lrcVersion", doc.getLrc().isEmpty() ? 0 : 1);
+            root.put("lyricInfoType", "Lyric_Loaded_Or_Update");
+            root.put("lyricUserId", 0);
+            root.put("lyricUserOffset", -1);
+            root.put("lyricUserTime", 0);
+            root.put("lyricValid", doc.getWeight() > 0);
+            root.put("musicId", doc.getMusicId());
+            root.put("pureMusic", false);
+            root.put("qfy", false);
+            root.put("transUserId", 0);
+            root.put("transUserTime", 0);
+            root.put("videoLrc", "");
+            root.put("videoLrcVersion", 0);
+            root.put("yrc", doc.getYrc());
+            root.put("yrcRomeLyric", doc.getYrcRomanization());
+            root.put("yrcRomeVersion", doc.getYrcRomanization().isEmpty() ? 0 : 1);
+            root.put("yrcTranslateLyric", doc.getYrcTranslation());
+            root.put("yrcTranslateVersion", doc.getYrcTranslation().isEmpty() ? 0 : 1);
+            root.put("yrcVersion", doc.getYrc().isEmpty() ? 0 : 1);
+            return root.toString();
+        } catch (JSONException e) {
+            throw new FormatException("failed to serialize LrcCache JSON", e);
+        }
+    }
+
+    private static String yrcToLrc(String yrc) {
+        if (yrc == null || yrc.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (String rawLine : yrc.split("\\r?\\n", -1)) {
+            Matcher matcher = YRC_TIME_LINE.matcher(rawLine);
+            if (!matcher.matches()) {
+                continue;
+            }
+            long start;
+            try {
+                start = Long.parseLong(matcher.group(1));
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            String text = YRC_WORD_TAG.matcher(matcher.group(3)).replaceAll("").trim();
+            if (text.isEmpty()) {
+                continue;
+            }
+            appendLine(out, formatLrcTimestamp(start) + text);
+        }
+        return out.toString();
+    }
+
+    private static int countLrcLines(String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        for (String line : text.split("\\r?\\n", -1)) {
+            Matcher matcher = LRC_TIME_LINE.matcher(line);
+            if (matcher.matches() && !matcher.group(4).trim().isEmpty()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int countYrcLines(String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        for (String line : text.split("\\r?\\n", -1)) {
+            Matcher matcher = YRC_TIME_LINE.matcher(line);
+            if (!matcher.matches()) {
+                continue;
+            }
+            String rest = matcher.group(3);
+            if (rest.isEmpty()) {
+                continue;
+            }
+            String stripped = YRC_WORD_TAG.matcher(rest).replaceAll("").trim();
+            if (!stripped.isEmpty()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean isPurePlaceholder(String lrc) {
+        if (lrc == null || lrc.isEmpty()) {
+            return false;
+        }
+        int timed = 0;
+        boolean allPlaceholder = true;
+        for (String line : lrc.split("\\r?\\n", -1)) {
+            Matcher matcher = LRC_TIME_LINE.matcher(line);
+            if (!matcher.matches()) {
+                continue;
+            }
+            String text = matcher.group(4).trim();
+            if (text.isEmpty()) {
+                continue;
+            }
+            timed++;
+            if (!(text.contains("纯音乐") || text.contains("純音樂"))) {
+                allPlaceholder = false;
+            }
+        }
+        return timed > 0 && allPlaceholder;
+    }
+
+    private static String formatLrcTimestamp(long milliseconds) {
+        long safe = Math.max(0L, milliseconds);
+        long minutes = safe / 60000L;
+        long seconds = (safe % 60000L) / 1000L;
+        long millis = safe % 1000L;
+        return String.format(Locale.ROOT, "[%02d:%02d.%03d]", minutes, seconds, millis);
+    }
+
+    private static void appendLine(StringBuilder builder, String line) {
+        if (builder.length() > 0) {
+            builder.append('\n');
+        }
+        builder.append(line);
+    }
+
+    private static String sanitizeInlineText(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.replace('\r', ' ').replace('\n', ' ');
+    }
+
+    private static String textOrEmpty(JSONObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) {
+            return "";
+        }
+        Object value = obj.opt(key);
+        if (value == null || value == JSONObject.NULL) {
+            return "";
+        }
+        if (value instanceof String) {
+            String string = (String) value;
+            return "null".equals(string) ? "" : string;
+        }
+        if (value instanceof Number || value instanceof Boolean) {
+            return String.valueOf(value);
+        }
+        return "";
+    }
+
+    private static long readLong(JSONObject obj, String key, long fallback) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) {
+            return fallback;
+        }
+        Object value = obj.opt(key);
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value instanceof String) {
+            try {
+                return Long.parseLong(((String) value).trim());
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+
+    private static String firstNonEmpty(String... values) {
+        if (values != null) {
+            for (String value : values) {
+                if (value != null && !value.isEmpty()) {
+                    return value;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String stripBom(String text) {
+        if (text != null && !text.isEmpty() && text.charAt(0) == '\uFEFF') {
+            return text.substring(1);
+        }
+        return text;
+    }
+
+    private static final class Line {
+        long start;
+        long end;
+        String text;
+        final List<Word> words = new ArrayList<>();
+    }
+
+    private static final class Word {
+        long start;
+        long end;
+        String text;
+    }
+
+    private static final class SimpleLine {
+        final long start;
+        final String text;
+
+        SimpleLine(long start, String text) {
+            this.start = start;
+            this.text = text;
+        }
+    }
+}

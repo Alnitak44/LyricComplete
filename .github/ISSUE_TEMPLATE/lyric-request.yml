@@ -1,0 +1,26 @@
+name: 歌词补全请求
+description: 请求补全一首官方缺少滚动歌词的歌曲
+title: "[歌词请求] "
+labels: ["lyric-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索是否已有相同音乐 ID 的 issue。
+        如果有现成的带时间轴歌词，请直接按 README 的贡献流程提交 `data/<shard>/<id>.json` 的 PR。
+  - type: input
+    id: music_id
+    attributes:
+      label: 音乐 ID
+      description: 网易云音乐分享链接里的 id 参数，纯数字
+      placeholder: "3391772362"
+    validations:
+      required: true
+  - type: textarea
+    id: lyric
+    attributes:
+      label: 歌词文本或来源（可选）
+      description: 带时间轴的 LRC / 逐字歌词 / 歌词页链接都可以；没有就留空
+      render: text
+    validations:
+      required: false

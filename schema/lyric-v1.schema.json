@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Alnitak44/LyricComplete/main/schema/lyric-v1.schema.json",
+  "title": "LyricComplete community lyric v1",
+  "description": "One file per music id at data/<musicId % 100, two digits>/<musicId>.json",
+  "type": "object",
+  "required": ["musicId", "lines"],
+  "properties": {
+    "musicId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    },
+    "source": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5000,
+      "items": {
+        "$ref": "#/$defs/line"
+      }
+    },
+    "translation": {
+      "$ref": "#/$defs/timedTextOrString"
+    },
+    "romanization": {
+      "$ref": "#/$defs/timedTextOrString"
+    }
+  },
+  "$defs": {
+    "line": {
+      "type": "object",
+      "required": ["start", "end", "text"],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "words": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/word"
+          }
+        }
+      }
+    },
+    "word": {
+      "type": "object",
+      "required": ["start", "end", "text"],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "timedTextOrString": {
+      "oneOf": [
+        {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "type": "object",
+            "required": ["start", "text"],
+            "properties": {
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

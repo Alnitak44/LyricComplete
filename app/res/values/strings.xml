@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">歌词补全</string>
+    <string name="xposed_description">官方歌词缺失或不滚动时，用社区带轴歌词补全网易云音乐本地歌词。</string>
+</resources>

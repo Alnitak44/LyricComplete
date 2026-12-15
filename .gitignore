@@ -1,0 +1,25 @@
+# build output and signing material
+app/build/
+/probe/
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.class
+
+# research material and local samples (not redistributed)
+/_research/
+/样本/
+
+# editor / OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+.DS_Store
+
+# tooling state
+.wrangler/
+node_modules/
+__pycache__/
+*.pyc
