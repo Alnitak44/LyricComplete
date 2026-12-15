@@ -150,7 +150,7 @@ public final class SettingsActivity extends Activity {
         debugSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_DEBUG_LOG, false));
         addToggleRow(switchPanel,
                 "诊断日志",
-                "写入 files/LyricPatch/logs/lyricpatch.log，便于查看导出",
+                "详细诊断写入 files/LyricPatch/logs/lyricpatch.log；关键运行事件始终记录",
                 debugSwitch,
                 true);
 
