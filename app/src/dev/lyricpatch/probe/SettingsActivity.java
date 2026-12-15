@@ -8,7 +8,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -26,12 +25,11 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
-import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Space;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -42,30 +40,38 @@ import android.widget.Toast;
  * UI dependencies, keeping the install footprint and build reproducible.
  */
 public final class SettingsActivity extends Activity {
-    private static final int BG = 0xFF0B0C0F;
-    private static final int PANEL = 0xFF14171D;
-    private static final int PANEL_STROKE = 0xFF232730;
-    private static final int FIELD = 0xFF14161B;
-    private static final int TEXT = 0xFFF1F2F4;
-    private static final int TEXT_SOFT = 0xFFB6BAC3;
-    private static final int TEXT_MUTED = 0xFF7E8590;
-    private static final int TEXT_FAINT = 0xFF5D636E;
-    private static final int WHITE = 0xFFFFFFFF;
-    private static final int BLACK = 0xFF0B0C0F;
-    private static final int DIVIDER = 0x14FFFFFF;
-    private static final int ACCENT = 0xFF7DD3FC;
-    private static final int TRACK_ON = 0xFF3B82F6;
-    private static final int TRACK_OFF = 0xFF2A2E36;
+    private static final int BG = 0xFF08090C;
+    private static final int SURFACE = 0xFF101218;
+    private static final int SURFACE_2 = 0xFF161A22;
+    private static final int SURFACE_3 = 0xFF1C212B;
+    private static final int LINE = 0xFF222733;
+    private static final int LINE_STRONG = 0xFF2F3543;
+    private static final int TEXT = 0xFFF2F4F7;
+    private static final int TEXT_2 = 0xFFA9B0BD;
+    private static final int TEXT_3 = 0xFF6C7380;
+    private static final int ACCENT = 0xFFFF5A4F;
+    private static final int ACCENT_SOFT = 0x24FF5A4F;
+    private static final int ACCENT_TEXT = 0xFFFF8D85;
+    private static final int OK = 0xFF3DDC97;
+    private static final int DIVIDER = 0x10FFFFFF;
+    private static final int MASTER_START = 0xFF2B1517;
+    private static final int MASTER_END = 0xFF13161D;
 
-    private Switch enabledSwitch;
-    private Switch lyriconSwitch;
-    private Switch debugSwitch;
-    private Switch reportSwitch;
-    private Switch toastSwitch;
+    private ToggleSwitch enabledSwitch;
+    private ToggleSwitch lyriconSwitch;
+    private ToggleSwitch debugSwitch;
+    private ToggleSwitch reportSwitch;
+    private ToggleSwitch toastSwitch;
     private EditText reportUrlEdit;
     private LinearLayout reportUrlContainer;
+    private TextView masterState;
+    private TextView dirtyHint;
+    private ImageView advancedArrow;
+    private LinearLayout advancedBody;
     private ValueAnimator reportUrlAnimator;
+    private ValueAnimator advancedAnimator;
     private boolean reportUrlExpanded;
+    private boolean advancedExpanded;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -83,7 +89,7 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(24), dp(16), dp(24), dp(36));
+        content.setPadding(dp(20), dp(16), dp(20), dp(36));
         scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -95,177 +101,50 @@ public final class SettingsActivity extends Activity {
             });
         }
 
-        content.addView(pill("LSPOSED MODULE"));
-        content.addView(space(18));
-        content.addView(text("歌词补全", 30, TEXT, Typeface.BOLD, 0.01f));
-        content.addView(space(5));
-        content.addView(text("网易云音乐 · 本地歌词补全", 14, TEXT_MUTED, Typeface.NORMAL, 0.01f));
-        content.addView(space(24));
-
-        content.addView(sectionLabel("总开关"));
-        content.addView(space(8));
-
-        LinearLayout masterPanel = new LinearLayout(this);
-        masterPanel.setOrientation(LinearLayout.VERTICAL);
-        masterPanel.setBackground(rounded(PANEL, 18, PANEL_STROKE, 1));
-
-        enabledSwitch = makeSwitch();
-        enabledSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_ENABLED, true));
-        addToggleRow(masterPanel,
-                "启用自动补全",
-                "关闭后本模块不介入歌词加载",
-                enabledSwitch,
-                false);
-        content.addView(masterPanel);
-        content.addView(space(20));
-
-        content.addView(buildStatusPanel());
-        content.addView(space(28));
-
-        content.addView(sectionLabel("补全策略"));
-        content.addView(space(8));
-        content.addView(text(
-                "只在官方歌词缺失、纯文本或不滚动时请求社区源；已有普通滚动或逐字歌词时保持官方内容。"
-                        + " 社区歌词只写入本机，不会上传你的播放记录。"
-                        + " 补全或上报成功会弹出 Toast 并写入运行日志。",
-                13, TEXT_SOFT, Typeface.NORMAL, 0.015f));
+        content.addView(buildHeader());
         content.addView(space(22));
-
-        content.addView(sectionLabel("开关"));
-        content.addView(space(8));
-
-        LinearLayout switchPanel = new LinearLayout(this);
-        switchPanel.setOrientation(LinearLayout.VERTICAL);
-        switchPanel.setBackground(rounded(PANEL, 18, PANEL_STROKE, 1));
-
-        lyriconSwitch = makeSwitch();
-        lyriconSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_WRITE_LYRICON, false));
-        addToggleRow(switchPanel,
-                "同时写入词幕文件",
-                "向 LyriconDownload/<音乐ID> 写入一份，供词幕状态栏歌词使用",
-                lyriconSwitch,
-                false);
-
-        debugSwitch = makeSwitch();
-        debugSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_DEBUG_LOG, false));
-        addToggleRow(switchPanel,
-                "诊断日志",
-                "详细诊断写入 files/LyricPatch/logs/lyricpatch.log；关键运行事件始终记录",
-                debugSwitch,
-                true);
-
-        reportSwitch = makeSwitch();
-        reportSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false));
-        addToggleRow(switchPanel,
-                "自动上报缺失歌词",
-                "社区查无结果时上报音乐 ID，等待社区补全；不含账号与播放记录",
-                reportSwitch,
-                true);
-
-        toastSwitch = makeSwitch();
-        toastSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_TOAST_FEEDBACK, true));
-        addToggleRow(switchPanel,
-                "运行提示（Toast）",
-                "补全或上报成功时弹出短提示",
-                toastSwitch,
-                true);
-        content.addView(switchPanel);
-        content.addView(space(28));
-
-        content.addView(sectionLabel("社区歌词"));
-        content.addView(space(8));
-        content.addView(text(
-                "社区歌词固定来自 GitHub 上的 LyricComplete 仓库（经 Worker 自定义域读取），无需设置：",
-                13, TEXT_SOFT, Typeface.NORMAL, 0.015f));
-        content.addView(space(5));
-
-        TextView sourcePath = text(
-                SettingsKeys.DEFAULT_SOURCE_URL, 11, TEXT_SOFT, Typeface.NORMAL, 0f);
-        sourcePath.setTypeface(Typeface.MONOSPACE);
-        sourcePath.setTextIsSelectable(true);
-        content.addView(sourcePath);
+        content.addView(buildMasterCard(prefs));
         content.addView(space(14));
+        content.addView(buildStepsCard());
+        content.addView(space(26));
 
-        content.addView(text(
-                "本地优先目录（存在即命中）：",
-                12, TEXT_MUTED, Typeface.NORMAL, 0.01f));
-        content.addView(space(5));
+        content.addView(sectionLabel("功能"));
+        content.addView(space(8));
+        content.addView(buildFeatureCard(prefs));
+        content.addView(space(26));
 
-        TextView path = text(
-                "/storage/emulated/0/Android/data/com.netease.cloudmusic/files/\n"
-                        + "LyricPatch/community/<音乐ID>.lrc",
-                11, TEXT_SOFT, Typeface.NORMAL, 0f);
-        path.setTypeface(Typeface.MONOSPACE);
-        path.setTextIsSelectable(true);
-        content.addView(path);
+        content.addView(sectionLabel("工作方式"));
+        content.addView(space(8));
+        content.addView(buildModeCard());
+        content.addView(space(26));
 
-        reportUrlContainer = new LinearLayout(this);
-        reportUrlContainer.setOrientation(LinearLayout.VERTICAL);
-        reportUrlContainer.addView(space(22));
-        reportUrlContainer.addView(text("上报地址（可选）", 13, TEXT_SOFT, Typeface.NORMAL, 0.01f));
-        reportUrlContainer.addView(space(8));
+        content.addView(sectionLabel("高级"));
+        content.addView(space(8));
+        content.addView(buildAdvancedCard());
+        content.addView(space(26));
 
-        reportUrlEdit = new EditText(this);
-        reportUrlEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        reportUrlEdit.setTextColor(TEXT);
-        reportUrlEdit.setHintTextColor(TEXT_FAINT);
-        reportUrlEdit.setHint(SettingsKeys.DEFAULT_REPORT_URL);
-        reportUrlEdit.setSingleLine(true);
-        reportUrlEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        reportUrlEdit.setBackground(rounded(FIELD, 12, PANEL_STROKE, 1));
-        reportUrlEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
-        reportUrlEdit.setText(SettingsKeys.migrateLegacyReportUrl(
-                prefs.getString(SettingsKeys.KEY_REPORT_URL, SettingsKeys.DEFAULT_REPORT_URL)));
-        reportUrlContainer.addView(reportUrlEdit, new LinearLayout.LayoutParams(
+        dirtyHint = text("有未保存的修改", 12, ACCENT_TEXT, Typeface.NORMAL, 0f);
+        dirtyHint.setGravity(Gravity.CENTER);
+        dirtyHint.setVisibility(View.GONE);
+        content.addView(dirtyHint, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        reportUrlContainer.addView(space(8));
-        reportUrlContainer.addView(text(
-                "社区查无结果时向此地址 POST 音乐 ID；留空则不上报。",
-                12, TEXT_MUTED, Typeface.NORMAL, 0.01f));
-        reportUrlExpanded = reportSwitch.isChecked();
-        reportUrlContainer.setVisibility(reportUrlExpanded ? View.VISIBLE : View.GONE);
-        reportSwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
-                animateReportUrl(isChecked, true));
-        content.addView(reportUrlContainer, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        content.addView(space(30));
-
-        Button save = new Button(this);
-        save.setAllCaps(false);
-        save.setText("保存设置");
-        save.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        save.setTextColor(BLACK);
-        save.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        save.setBackground(rounded(0xFFF3F4F6, 14, 0, 0));
-        save.setStateListAnimator(null);
-        save.setMinHeight(0);
-        save.setMinimumHeight(0);
-        save.setPadding(dp(16), dp(14), dp(16), dp(14));
+        View save = actionButton("保存设置", true);
         save.setOnClickListener(v -> saveSettings());
         content.addView(save, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        content.addView(space(10));
 
-        content.addView(space(12));
-
-        Button lsposed = new Button(this);
-        lsposed.setAllCaps(false);
-        lsposed.setText("打开 LSPosed");
-        lsposed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        lsposed.setTextColor(TEXT_SOFT);
-        lsposed.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        lsposed.setBackground(rounded(0x00000000, 14, 0xFF2B2F37, 1));
-        lsposed.setStateListAnimator(null);
-        lsposed.setMinHeight(0);
-        lsposed.setMinimumHeight(0);
-        lsposed.setPadding(dp(16), dp(13), dp(16), dp(13));
+        View lsposed = actionButton("打开 LSPosed", false);
         lsposed.setOnClickListener(v -> openLsposed());
         content.addView(lsposed, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
-        content.addView(space(28));
-        content.addView(text("版本 " + versionName() + " · 设置仅保存在本机",
-                11, TEXT_FAINT, Typeface.NORMAL, 0.03f));
+        content.addView(space(24));
+        TextView footer = text("版本 " + versionName() + " · 设置仅保存在本机",
+                11, TEXT_3, Typeface.NORMAL, 0.02f);
+        footer.setGravity(Gravity.CENTER);
+        content.addView(footer);
 
         setContentView(scroll);
 
@@ -274,105 +153,377 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    private LinearLayout buildStatusPanel() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(18), dp(16), dp(18), dp(16));
-        panel.setBackground(rounded(PANEL, 18, PANEL_STROKE, 1));
+    private LinearLayout buildHeader() {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout heading = new LinearLayout(this);
-        heading.setOrientation(LinearLayout.HORIZONTAL);
-        heading.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
 
-        View dot = new View(this);
-        GradientDrawable dotBg = new GradientDrawable();
-        dotBg.setShape(GradientDrawable.OVAL);
-        dotBg.setColor(ACCENT);
-        dot.setBackground(dotBg);
-        heading.addView(dot, new LinearLayout.LayoutParams(dp(7), dp(7)));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_note);
+        logo.setColorFilter(0xFFFFFFFF);
+        logo.setPadding(dp(14), dp(14), dp(14), dp(14));
+        GradientDrawable logoBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{0xFFFF6A5E, 0xFFC8372F});
+        logoBg.setCornerRadius(dp(16));
+        logo.setBackground(logoBg);
+        row.addView(logo, new LinearLayout.LayoutParams(dp(56), dp(56)));
 
-        TextView title = text("使用前确认", 14, TEXT, Typeface.BOLD, 0.01f);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.addView(text("歌词补全", 25, TEXT, Typeface.BOLD, 0f));
+        titles.addView(space(2));
+        titles.addView(text("网易云音乐 · 社区歌词补全", 13, TEXT_3, Typeface.NORMAL, 0f));
+        LinearLayout.LayoutParams titlesLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.leftMargin = dp(9);
-        heading.addView(title, titleLp);
-        panel.addView(heading);
+        titlesLp.leftMargin = dp(14);
+        row.addView(titles, titlesLp);
+        header.addView(row);
 
-        panel.addView(space(10));
-        TextView body = text(
-                "在 LSPosed 中启用本模块，并勾选「网易云音乐」"
-                        + "（com.netease.cloudmusic）作用域。\n"
-                        + "修改设置后，请强行停止并重新打开网易云音乐。",
-                13, TEXT_SOFT, Typeface.NORMAL, 0.015f);
-        body.setLineSpacing(dp(3), 1f);
-        panel.addView(body);
-        return panel;
+        header.addView(space(14));
+
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.addView(chip("LSPosed 模块"));
+        chips.addView(spaceHorizontal(8));
+        chips.addView(chip("v" + versionName()));
+        header.addView(chips);
+        return header;
     }
 
-    private void addToggleRow(LinearLayout parent, String title, String subtitle,
-                              Switch control, boolean dividerAbove) {
+    private LinearLayout buildMasterCard(SharedPreferences prefs) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(18), dp(18), dp(18), dp(18));
+
+        GradientDrawable background = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{MASTER_START, MASTER_END});
+        background.setCornerRadius(dp(22));
+        background.setStroke(dp(1), 0x61FF5A4F);
+        card.setBackground(background);
+
+        card.addView(iconTile(R.drawable.ic_bolt, ACCENT_SOFT, ACCENT, 44, 14));
+
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.addView(text("自动补全", 18, TEXT, Typeface.BOLD, 0f));
+        labels.addView(space(2));
+        masterState = text("", 13, 0xFFFFB4AE, Typeface.NORMAL, 0f);
+        labels.addView(masterState);
+        LinearLayout.LayoutParams labelsLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelsLp.leftMargin = dp(14);
+        labelsLp.rightMargin = dp(14);
+        card.addView(labels, labelsLp);
+
+        enabledSwitch = new ToggleSwitch(this);
+        enabledSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_ENABLED, true));
+        enabledSwitch.setOnCheckedChangeListener((button, isChecked) -> {
+            updateMasterState();
+            markDirty();
+        });
+        card.addView(enabledSwitch);
+        updateMasterState();
+        return card;
+    }
+
+    private LinearLayout buildStepsCard() {
+        LinearLayout card = card();
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.addView(text("使用前确认", 13, TEXT_2, Typeface.BOLD, 0f));
+        card.addView(space(10));
+        card.addView(stepRow("1", "在 LSPosed 中启用本模块，并勾选「网易云音乐」作用域"));
+        card.addView(space(10));
+        card.addView(stepRow("2", "修改设置后，强行停止并重新打开网易云音乐"));
+        return card;
+    }
+
+    private LinearLayout buildFeatureCard(SharedPreferences prefs) {
+        LinearLayout card = card();
+
+        lyriconSwitch = new ToggleSwitch(this);
+        lyriconSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_WRITE_LYRICON, false));
+        addToggleRow(card, R.drawable.ic_lyricon,
+                "同时写入词幕文件",
+                "额外生成一份歌词，供词幕状态栏歌词使用",
+                lyriconSwitch, false);
+
+        debugSwitch = new ToggleSwitch(this);
+        debugSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_DEBUG_LOG, false));
+        addToggleRow(card, R.drawable.ic_log,
+                "诊断日志",
+                "记录更详细的运行细节，关键事件始终记录",
+                debugSwitch, true);
+
+        reportSwitch = new ToggleSwitch(this);
+        reportSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false));
+        addToggleRow(card, R.drawable.ic_report,
+                "自动上报缺失歌词",
+                "社区也没有时上报音乐 ID，等待社区补全",
+                reportSwitch, true);
+
+        reportUrlContainer = new LinearLayout(this);
+        reportUrlContainer.setOrientation(LinearLayout.VERTICAL);
+        reportUrlContainer.setPadding(dp(16), 0, dp(16), dp(14));
+        reportUrlContainer.addView(text("上报地址", 12, TEXT_2, Typeface.NORMAL, 0f));
+        reportUrlContainer.addView(space(6));
+
+        reportUrlEdit = new EditText(this);
+        reportUrlEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        reportUrlEdit.setTextColor(TEXT);
+        reportUrlEdit.setHintTextColor(TEXT_3);
+        reportUrlEdit.setHint(SettingsKeys.DEFAULT_REPORT_URL);
+        reportUrlEdit.setSingleLine(true);
+        reportUrlEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        reportUrlEdit.setTypeface(Typeface.MONOSPACE);
+        reportUrlEdit.setBackground(rounded(SURFACE_2, 12, LINE, 1));
+        reportUrlEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
+        reportUrlEdit.setText(SettingsKeys.migrateLegacyReportUrl(
+                prefs.getString(SettingsKeys.KEY_REPORT_URL, SettingsKeys.DEFAULT_REPORT_URL)));
+        reportUrlEdit.addTextChangedListener(new SimpleWatcher(this::markDirty));
+        reportUrlContainer.addView(reportUrlEdit, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        reportUrlContainer.addView(space(6));
+        reportUrlContainer.addView(text(
+                "只发送音乐 ID 和客户端版本，不含账号与播放记录；留空则不上报。",
+                12, TEXT_3, Typeface.NORMAL, 0f));
+        reportUrlExpanded = reportSwitch.isChecked();
+        reportUrlContainer.setVisibility(reportUrlExpanded ? View.VISIBLE : View.GONE);
+        reportSwitch.setOnCheckedChangeListener((button, isChecked) -> {
+            animateSection(reportUrlContainer, isChecked, true);
+            markDirty();
+        });
+        card.addView(reportUrlContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        toastSwitch = new ToggleSwitch(this);
+        toastSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_TOAST_FEEDBACK, true));
+        addToggleRow(card, R.drawable.ic_toast,
+                "运行提示",
+                "补全或上报成功时弹出短提示",
+                toastSwitch, true);
+        return card;
+    }
+
+    private LinearLayout buildModeCard() {
+        LinearLayout card = card();
+        card.setPadding(dp(16), dp(6), dp(16), dp(6));
+        addModeRow(card, 0xFF8B93A1, "官方逐字歌词", "保持官方", 0xFF1C212B, TEXT_2, false);
+        addModeRow(card, 0xFF8B93A1, "官方滚动歌词", "保持官方", 0xFF1C212B, TEXT_2, true);
+        addModeRow(card, ACCENT, "无歌词 / 不滚动", "查询社区", ACCENT_SOFT, ACCENT_TEXT, true);
+        addModeRow(card, OK, "纯音乐", "跳过", 0x0DFFFFFF, TEXT_3, true);
+        return card;
+    }
+
+    private LinearLayout buildAdvancedCard() {
+        LinearLayout card = card();
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16), dp(14), dp(16), dp(14));
+        head.setClickable(true);
+        head.setFocusable(true);
+        head.addView(iconTile(R.drawable.ic_code, SURFACE_2, TEXT_2, 36, 11));
+
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.addView(text("数据来源与目录", 15, TEXT, Typeface.NORMAL, 0f));
+        labels.addView(space(2));
+        labels.addView(text("社区源地址、本地优先目录", 12.5f, TEXT_3, Typeface.NORMAL, 0f));
+        LinearLayout.LayoutParams labelsLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelsLp.leftMargin = dp(14);
+        labelsLp.rightMargin = dp(12);
+        head.addView(labels, labelsLp);
+
+        advancedArrow = new ImageView(this);
+        advancedArrow.setImageResource(R.drawable.ic_chevron_down);
+        advancedArrow.setColorFilter(TEXT_3);
+        head.addView(advancedArrow, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        card.addView(head);
+
+        advancedBody = new LinearLayout(this);
+        advancedBody.setOrientation(LinearLayout.VERTICAL);
+        advancedBody.setPadding(dp(16), 0, dp(16), dp(16));
+        advancedBody.addView(text("社区源（固定）", 12, TEXT_2, Typeface.NORMAL, 0f));
+        advancedBody.addView(space(6));
+        advancedBody.addView(codeBlock(SettingsKeys.DEFAULT_SOURCE_URL));
+        advancedBody.addView(space(10));
+        advancedBody.addView(text("本地优先目录（存在即命中）", 12, TEXT_2, Typeface.NORMAL, 0f));
+        advancedBody.addView(space(6));
+        advancedBody.addView(codeBlock("/storage/emulated/0/Android/data/com.netease.cloudmusic/files/"
+                + "LyricPatch/community/<音乐ID>.lrc"));
+        advancedBody.setVisibility(View.GONE);
+        card.addView(advancedBody, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        head.setOnClickListener(v -> {
+            advancedExpanded = !advancedExpanded;
+            advancedArrow.animate().rotation(advancedExpanded ? 180f : 0f)
+                    .setDuration(200L).start();
+            animateSection(advancedBody, advancedExpanded, true);
+        });
+        return card;
+    }
+
+    private void addToggleRow(LinearLayout parent, int iconRes, String title, String subtitle,
+                              ToggleSwitch control, boolean dividerAbove) {
         if (dividerAbove) {
             View divider = new View(this);
             divider.setBackgroundColor(DIVIDER);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-            dlp.leftMargin = dp(16);
-            dlp.rightMargin = dp(16);
             parent.addView(divider, dlp);
         }
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), dp(14), dp(14), dp(14));
+        row.setPadding(dp(16), dp(14), dp(16), dp(14));
+        row.addView(iconTile(iconRes, SURFACE_2, TEXT_2, 36, 11));
 
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
-        labels.addView(text(title, 15, TEXT, Typeface.NORMAL, 0.01f));
-        labels.addView(space(3));
-        labels.addView(text(subtitle, 12, TEXT_MUTED, Typeface.NORMAL, 0.01f));
-
+        labels.addView(text(title, 15, TEXT, Typeface.NORMAL, 0f));
+        labels.addView(space(2));
+        labels.addView(text(subtitle, 12.5f, TEXT_3, Typeface.NORMAL, 0f));
         LinearLayout.LayoutParams labelsLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelsLp.leftMargin = dp(14);
+        labelsLp.rightMargin = dp(14);
         row.addView(labels, labelsLp);
+        row.addView(control);
+        control.setContentDescription(title);
+        row.setOnClickListener(v -> control.toggle());
 
-        LinearLayout.LayoutParams switchLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        switchLp.leftMargin = dp(14);
-        row.addView(control, switchLp);
-
+        control.setOnCheckedChangeListener((button, isChecked) -> markDirty());
         parent.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private Switch makeSwitch() {
-        Switch sw = new Switch(this);
-        sw.setShowText(false);
-        sw.setSplitTrack(false);
-        sw.setThumbTintList(new ColorStateList(
-                new int[][]{
-                        new int[]{android.R.attr.state_checked},
-                        new int[]{}
-                },
-                new int[]{WHITE, 0xFF8A909B}));
-        sw.setTrackTintList(new ColorStateList(
-                new int[][]{
-                        new int[]{android.R.attr.state_checked},
-                        new int[]{}
-                },
-                new int[]{TRACK_ON, TRACK_OFF}));
-        return sw;
+    private void addModeRow(LinearLayout parent, int dotColor, String name, String result,
+                            int chipFill, int chipText, boolean dividerAbove) {
+        if (dividerAbove) {
+            View divider = new View(this);
+            divider.setBackgroundColor(DIVIDER);
+            parent.addView(divider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        }
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(11), 0, dp(11));
+
+        View dot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(dotColor);
+        dot.setBackground(dotBg);
+        row.addView(dot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+
+        TextView label = text(name, 14, TEXT, Typeface.NORMAL, 0f);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelLp.leftMargin = dp(12);
+        row.addView(label, labelLp);
+
+        TextView chip = text(result, 12, chipText, Typeface.BOLD, 0f);
+        chip.setPadding(dp(10), dp(3), dp(10), dp(3));
+        chip.setBackground(rounded(chipFill, 20, 0, 0));
+        row.addView(chip);
+        parent.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private TextView pill(String label) {
-        TextView pill = text(label, 10, 0xFF9AA1AE, Typeface.BOLD, 0.16f);
-        pill.setPadding(dp(10), dp(5), dp(10), dp(5));
-        pill.setBackground(rounded(0xFF12151A, 20, 0xFF2A2F38, 1));
-        return pill;
+    private LinearLayout stepRow(String number, String body) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView badge = text(number, 12, ACCENT_TEXT, Typeface.BOLD, 0f);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(rounded(ACCENT_SOFT, 11, 0, 0));
+        row.addView(badge, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+        TextView label = text(body, 13, TEXT_2, Typeface.NORMAL, 0f);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelLp.leftMargin = dp(12);
+        row.addView(label, labelLp);
+        return row;
+    }
+
+    private LinearLayout card() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(SURFACE, 20, LINE, 1));
+        return card;
+    }
+
+    private ImageView iconTile(int iconRes, int fill, int tint, int sizeDp, int radiusDp) {
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(tint);
+        int inner = dp(9);
+        icon.setPadding(inner, inner, inner, inner);
+        icon.setBackground(rounded(fill, radiusDp, 0, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        icon.setLayoutParams(lp);
+        return icon;
+    }
+
+    private TextView codeBlock(String value) {
+        TextView block = text(value, 12, TEXT, Typeface.NORMAL, 0f);
+        block.setTypeface(Typeface.MONOSPACE);
+        block.setTextIsSelectable(true);
+        block.setBackground(rounded(SURFACE_2, 12, LINE, 1));
+        block.setPadding(dp(14), dp(12), dp(14), dp(12));
+        return block;
+    }
+
+    private TextView chip(String label) {
+        TextView chip = text(label, 11, TEXT_2, Typeface.BOLD, 0f);
+        chip.setPadding(dp(10), dp(4), dp(10), dp(4));
+        chip.setBackground(rounded(SURFACE_2, 20, LINE_STRONG, 1));
+        return chip;
+    }
+
+    private View actionButton(String label, boolean primary) {
+        TextView button = new TextView(this);
+        button.setText(label);
+        button.setGravity(Gravity.CENTER);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, primary ? 16 : 14);
+        button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        button.setTextColor(primary ? 0xFFFFFFFF : TEXT_2);
+        button.setClickable(true);
+        button.setFocusable(true);
+        if (primary) {
+            button.setBackground(rippleBackground(0x33FFFFFF, rounded(ACCENT, 16, 0, 0)));
+        } else {
+            button.setBackground(rippleBackground(0x1FFFFFFF,
+                    rounded(0x00000000, 16, LINE_STRONG, 1)));
+        }
+        return button;
+    }
+
+    private android.graphics.drawable.RippleDrawable rippleBackground(
+            int rippleColor, GradientDrawable content) {
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.RECTANGLE);
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadius(dp(16));
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(rippleColor), content, mask);
     }
 
     private TextView sectionLabel(String label) {
-        return text(label, 12, TEXT_MUTED, Typeface.BOLD, 0.12f);
+        TextView tv = text(label, 12, TEXT_3, Typeface.BOLD, 0.12f);
+        tv.setPadding(dp(4), 0, 0, 0);
+        return tv;
     }
 
     private TextView text(String value, float sizeSp, int color, int style, float letterSpacing) {
@@ -394,6 +545,12 @@ public final class SettingsActivity extends Activity {
         return s;
     }
 
+    private Space spaceHorizontal(int dp) {
+        Space s = new Space(this);
+        s.setLayoutParams(new LinearLayout.LayoutParams(dp(dp), 1));
+        return s;
+    }
+
     private GradientDrawable rounded(int fill, int radiusDp, int strokeColor, int strokeDp) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.RECTANGLE);
@@ -409,6 +566,25 @@ public final class SettingsActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private void updateMasterState() {
+        if (masterState == null || enabledSwitch == null) {
+            return;
+        }
+        if (enabledSwitch.isChecked()) {
+            masterState.setText("已启用 · 正在补全缺失歌词");
+            masterState.setTextColor(0xFFFFB4AE);
+        } else {
+            masterState.setText("已停用 · 不介入歌词加载");
+            masterState.setTextColor(TEXT_3);
+        }
+    }
+
+    private void markDirty() {
+        if (dirtyHint != null) {
+            dirtyHint.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void saveSettings() {
         SharedPreferences.Editor editor = getSharedPreferences(SettingsKeys.PREFS_NAME, Context.MODE_PRIVATE).edit();
         editor.putBoolean(SettingsKeys.KEY_ENABLED, enabledSwitch.isChecked());
@@ -419,85 +595,97 @@ public final class SettingsActivity extends Activity {
         editor.putString(SettingsKeys.KEY_REPORT_URL, reportUrlEdit.getText().toString().trim());
         editor.commit();
         makePrefsWorldReadable();
+        dirtyHint.setVisibility(View.GONE);
         Toast.makeText(this, "已保存，重新打开网易云后生效", Toast.LENGTH_SHORT).show();
     }
 
-    /** Height + fade animation for the report URL block, shown only when auto report is on. */
-    private void animateReportUrl(boolean expand, boolean animate) {
-        if (reportUrlContainer == null || reportUrlExpanded == expand) {
+    /** Height + fade animation for a collapsible block (report URL, advanced panel). */
+    private void animateSection(final LinearLayout container, boolean expand, boolean animate) {
+        if (container == null) {
             return;
         }
-        reportUrlExpanded = expand;
-        if (reportUrlAnimator != null) {
-            ValueAnimator previous = reportUrlAnimator;
-            reportUrlAnimator = null;
-            previous.cancel();
+        final boolean isReport = container == reportUrlContainer;
+        if (isReport) {
+            if (reportUrlExpanded == expand) {
+                return;
+            }
+            reportUrlExpanded = expand;
         }
 
-        final ViewGroup.LayoutParams params = reportUrlContainer.getLayoutParams();
-        if (params == null) {
-            reportUrlContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
-            return;
+        ValueAnimator running = isReport ? reportUrlAnimator : advancedAnimator;
+        if (running != null) {
+            if (isReport) {
+                reportUrlAnimator = null;
+            } else {
+                advancedAnimator = null;
+            }
+            running.cancel();
         }
-        if (!animate) {
-            params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-            reportUrlContainer.setAlpha(1f);
-            reportUrlContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
-            reportUrlContainer.requestLayout();
+
+        final ViewGroup.LayoutParams params = container.getLayoutParams();
+        if (params == null || !animate) {
+            container.setVisibility(expand ? View.VISIBLE : View.GONE);
             return;
         }
 
         final int startHeight;
         final int targetHeight;
         if (expand) {
-            int width = reportUrlContainer.getWidth();
+            int width = container.getWidth();
             if (width <= 0) {
-                width = getResources().getDisplayMetrics().widthPixels - dp(48);
+                width = getResources().getDisplayMetrics().widthPixels - dp(40);
             }
-            reportUrlContainer.measure(
+            container.measure(
                     View.MeasureSpec.makeMeasureSpec(Math.max(0, width), View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            targetHeight = reportUrlContainer.getMeasuredHeight();
-            startHeight = reportUrlContainer.getVisibility() == View.VISIBLE
-                    ? reportUrlContainer.getHeight() : 0;
+            targetHeight = container.getMeasuredHeight();
+            startHeight = container.getVisibility() == View.VISIBLE ? container.getHeight() : 0;
             params.height = startHeight;
-            reportUrlContainer.setVisibility(View.VISIBLE);
+            container.setVisibility(View.VISIBLE);
         } else {
-            startHeight = reportUrlContainer.getHeight();
+            startHeight = container.getHeight();
             targetHeight = 0;
         }
 
         if (startHeight == targetHeight) {
             params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-            reportUrlContainer.setAlpha(1f);
-            reportUrlContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
-            reportUrlContainer.requestLayout();
+            container.setAlpha(1f);
+            container.setVisibility(expand ? View.VISIBLE : View.GONE);
+            container.requestLayout();
             return;
         }
 
         final ValueAnimator animator = ValueAnimator.ofInt(startHeight, targetHeight);
-        reportUrlAnimator = animator;
+        if (isReport) {
+            reportUrlAnimator = animator;
+        } else {
+            advancedAnimator = animator;
+        }
         animator.setDuration(240L);
         animator.setInterpolator(new DecelerateInterpolator());
         animator.addUpdateListener(animation -> {
             float fraction = animation.getAnimatedFraction();
             params.height = (Integer) animation.getAnimatedValue();
-            reportUrlContainer.setAlpha(expand
+            container.setAlpha(expand
                     ? Math.min(1f, fraction * 1.4f)
                     : Math.max(0f, 1f - fraction * 1.2f));
-            reportUrlContainer.requestLayout();
+            container.requestLayout();
         });
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (reportUrlAnimator != animation) {
+                if ((isReport ? reportUrlAnimator : advancedAnimator) != animation) {
                     return;
                 }
-                reportUrlAnimator = null;
+                if (isReport) {
+                    reportUrlAnimator = null;
+                } else {
+                    advancedAnimator = null;
+                }
                 params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                reportUrlContainer.setAlpha(1f);
-                reportUrlContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
-                reportUrlContainer.requestLayout();
+                container.setAlpha(1f);
+                container.setVisibility(expand ? View.VISIBLE : View.GONE);
+                container.requestLayout();
             }
         });
         animator.start();
@@ -588,7 +776,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "0.2.9";
+        return "0.2.10";
     }
 
     private void configureWindow() {
@@ -608,6 +796,28 @@ public final class SettingsActivity extends Activity {
             }
         }
         window.setNavigationBarDividerColor(BG);
+    }
+
+    /** Minimal text watcher that only reacts to edits. */
+    private static final class SimpleWatcher implements android.text.TextWatcher {
+        private final Runnable onChanged;
+
+        SimpleWatcher(Runnable onChanged) {
+            this.onChanged = onChanged;
+        }
+
+        @Override
+        public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+        }
+
+        @Override
+        public void onTextChanged(CharSequence s, int start, int before, int count) {
+        }
+
+        @Override
+        public void afterTextChanged(android.text.Editable s) {
+            onChanged.run();
+        }
     }
 
     private static final class Api29 {

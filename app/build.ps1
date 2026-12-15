@@ -18,15 +18,16 @@ $output = Join-Path $root 'build'
 $classes = Join-Path $output 'classes'
 $dexDir = Join-Path $output 'dex'
 $stubs = Join-Path $output 'stubs'
+$gen = Join-Path $output 'gen'
 $stubsJar = Join-Path $output 'xposed-api-stubs.jar'
 $aligned = Join-Path $output 'lyricpatch-aligned.apk'
 $unsigned = Join-Path $output 'lyricpatch-unsigned.apk'
-$signed = Join-Path $root 'dist\lyricpatch-0.2.9.apk'
+$signed = Join-Path $root 'dist\lyricpatch-0.2.10.apk'
 $keystore = Join-Path $root 'app\signing\probe-debug.keystore'
 
-Remove-Item -LiteralPath $classes, $dexDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $classes, $dexDir, $gen -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $stubs -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $classes, $dexDir, $stubs, (Split-Path -Parent $signed), (Split-Path -Parent $keystore) | Out-Null
+New-Item -ItemType Directory -Force -Path $classes, $dexDir, $stubs, $gen, (Split-Path -Parent $signed), (Split-Path -Parent $keystore) | Out-Null
 
 & $javac `
     -encoding UTF-8 `
@@ -41,10 +42,35 @@ if ($LASTEXITCODE -ne 0) { throw "stub javac failed: $LASTEXITCODE" }
 
 & $jar cf $stubsJar -C $stubs .
 
+$aapt2 = Join-Path $buildTools 'aapt2.exe'
+
+& $aapt2 compile `
+    --dir (Join-Path $project 'res') `
+    -o (Join-Path $output 'compiled.zip')
+if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed: $LASTEXITCODE" }
+
+# Link resources before javac so the generated R.java can be compiled in.
+& $aapt2 link `
+    -I $androidJar `
+    --manifest (Join-Path $project 'AndroidManifest.xml') `
+    --rename-manifest-package dev.lyricpatch.probe `
+    --min-sdk-version 28 `
+    --target-sdk-version 36 `
+  --version-code 12 `
+  --version-name 0.2.10 `
+    --auto-add-overlay `
+    --java $gen `
+    -A (Join-Path $project 'assets') `
+    -R (Join-Path $output 'compiled.zip') `
+    -o $unsigned
+if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }
+
 $stubRoot = (Resolve-Path -LiteralPath (Join-Path $project 'src\stubs')).Path
 $sources = @(
     Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -Filter '*.java' |
         Where-Object { -not $_.FullName.StartsWith($stubRoot + [IO.Path]::DirectorySeparatorChar) } |
+        Select-Object -ExpandProperty FullName
+    Get-ChildItem -LiteralPath $gen -Recurse -Filter '*.java' |
         Select-Object -ExpandProperty FullName
 )
 
@@ -71,25 +97,6 @@ $moduleClasses = @(
     --output $dexDir `
     $moduleClasses
 if ($LASTEXITCODE -ne 0) { throw "d8 failed: $LASTEXITCODE" }
-
-& (Join-Path $buildTools 'aapt2.exe') compile `
-    --dir (Join-Path $project 'res') `
-    -o (Join-Path $output 'compiled.zip')
-if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed: $LASTEXITCODE" }
-
-& (Join-Path $buildTools 'aapt2.exe') link `
-    -I $androidJar `
-    --manifest (Join-Path $project 'AndroidManifest.xml') `
-    --rename-manifest-package dev.lyricpatch.probe `
-    --min-sdk-version 28 `
-    --target-sdk-version 36 `
-  --version-code 11 `
-  --version-name 0.2.9 `
-    --auto-add-overlay `
-    -A (Join-Path $project 'assets') `
-    -R (Join-Path $output 'compiled.zip') `
-    -o $unsigned
-if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }
 
 & $jar uf $unsigned -C $dexDir classes.dex
 
