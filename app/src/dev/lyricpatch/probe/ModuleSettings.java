@@ -38,7 +38,7 @@ final class ModuleSettings {
                     prefs.getBoolean(SettingsKeys.KEY_DEBUG_LOG, false),
                     prefs.getString(SettingsKeys.KEY_SOURCE_URL, SettingsKeys.DEFAULT_SOURCE_URL),
                     prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false),
-                    prefs.getString(SettingsKeys.KEY_REPORT_URL, ""));
+                    prefs.getString(SettingsKeys.KEY_REPORT_URL, SettingsKeys.DEFAULT_REPORT_URL));
         } catch (Throwable ignored) {
             return new ModuleSettings(true, false, false, "", false, "");
         }

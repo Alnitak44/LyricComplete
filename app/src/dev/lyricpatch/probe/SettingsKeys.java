@@ -23,6 +23,13 @@ public final class SettingsKeys {
     public static final String DEFAULT_SOURCE_URL =
             "https://raw.githubusercontent.com/Alnitak44/LyricComplete/main/data/{shard}/{id}.json";
 
+    /**
+     * Default auto-report endpoint: the LyricComplete Worker deployed on
+     * Cloudflare Workers. Only used when the "auto report" switch is on.
+     */
+    public static final String DEFAULT_REPORT_URL =
+            "https://lyriccomplete.naayo.workers.dev/report";
+
     private SettingsKeys() {
     }
 }

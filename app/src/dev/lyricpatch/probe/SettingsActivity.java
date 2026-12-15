@@ -192,7 +192,7 @@ public final class SettingsActivity extends Activity {
         reportUrlEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         reportUrlEdit.setBackground(rounded(FIELD, 12, PANEL_STROKE, 1));
         reportUrlEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
-        reportUrlEdit.setText(prefs.getString(SettingsKeys.KEY_REPORT_URL, ""));
+        reportUrlEdit.setText(prefs.getString(SettingsKeys.KEY_REPORT_URL, SettingsKeys.DEFAULT_REPORT_URL));
         content.addView(reportUrlEdit, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 

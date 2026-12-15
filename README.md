@@ -80,7 +80,7 @@
 - 诊断日志（默认关）：写 `files/LyricPatch/logs/lyricpatch.log`，不走 LSPosed 日志
 - 自动上报缺失歌词（默认关）：仅当官方权重 0 且社区查无结果时，上报数字音乐 ID 与客户端版本
 - 社区源地址：默认 `https://raw.githubusercontent.com/Alnitak44/LyricComplete/main/data/{shard}/{id}.json`，支持 `{id}` / `{shard}`
-- 上报地址：自建 Worker 的 `/report` 地址，留空不上报
+- 上报地址：默认 `https://lyriccomplete.naayo.workers.dev/report`（已部署的 Worker），留空不上报
 
 写盘位置（网易云音乐应用外部目录 `Android/data/com.netease.cloudmusic/files/`）：
 
@@ -98,7 +98,7 @@
 - `POST /report` → 用 GitHub Contents API 在 `requests/<id>.json` 创建请求文件（已存在则返回 duplicate）
 - `GET /health`
 
-部署见 `worker/README.md`。需要 secret `GITHUB_TOKEN`（仅此仓库 Contents 读写），以及 vars `GITHUB_OWNER`、`GITHUB_REPO`、`DATA_BRANCH`。
+部署见 `worker/README.md`。当前已部署实例：`https://lyriccomplete.naayo.workers.dev`（`/lyrics/<id>.json` 与 `/report`）。需要 secret `GITHUB_TOKEN`（仅此仓库 Contents 读写），以及 vars `GITHUB_OWNER`、`GITHUB_REPO`、`DATA_BRANCH`。
 
 ## 构建
 
