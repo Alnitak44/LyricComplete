@@ -432,6 +432,20 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Throwable ignored) {
         }
+        try {
+            java.io.File direct = new java.io.File(
+                    new java.io.File(getApplicationInfo().dataDir, "shared_prefs"),
+                    SettingsKeys.PREFS_NAME + ".xml");
+            if (direct.isFile()) {
+                direct.setReadable(true, false);
+                java.io.File dir = direct.getParentFile();
+                if (dir != null) {
+                    dir.setReadable(true, false);
+                    dir.setExecutable(true, false);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         // The Xposed API classes are compile-time stubs and are not packaged in
         // the APK, so only call XSharedPreferences reflectively when present.
         try {
