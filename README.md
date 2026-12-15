@@ -1,8 +1,8 @@
 # LyricComplete
 
-面向网易云音乐的社区歌词补全 LSPosed 模块。当官方歌词缺失、只有不滚动的纯文本、或只有「纯音乐」占位时，用社区维护的带时间轴歌词在**本机**补全歌词显示；官方已有普通滚动或逐字歌词时完全不查询、不修改。
+面向网易云音乐的社区歌词补全 LSPosed 模块。当官方歌词缺失、只有不滚动的纯文本、或歌词无效时，用社区维护的带时间轴歌词在**本机**补全歌词显示；官方已有普通滚动或逐字歌词时完全不查询、不修改。纯音乐（`pureMusic` 或纯音乐占位）会被完全跳过。
 
-> 当前为开发版 0.2.4，包名 `dev.lyricpatch.probe` 为开发期包名，正式发布前会更换。
+> 当前为开发版 0.2.5，包名 `dev.lyricpatch.probe` 为开发期包名，正式发布前会更换。
 
 ## 工作方式
 
@@ -17,7 +17,8 @@
 |---|---:|---|
 | 有效逐字（`yrcVersion > 0` 且有词时间轴） | 2 | 否 |
 | 有效普通滚动（`lrcVersion > 0` 且有行时间轴） | 1 | 否 |
-| 无歌词 / 不滚动 / 纯文本 / 纯音乐占位 / 无效 | 0 | 是 |
+| 无歌词 / 不滚动 / 纯文本 / 无效 | 0 | 是 |
+| 纯音乐（`pureMusic: true` 或只有「纯音乐」占位） | -2 | 否，完全跳过（不查询、不上报） |
 | 文件不存在 / 加载中 / 错误 | -1 | 否，等官方结果确定后再判断 |
 
 ## 目录
@@ -73,11 +74,11 @@
 
 自动上报只是「有人想要这首歌」的信号，不是歌词投稿。请勿把没有歌词文件的请求当作已补全。
 
-## 客户端设置（0.2.4）
+## 客户端设置（0.2.5）
 
 - 总开关「启用自动补全」（默认开，页面顶部独立卡片）
 - 同时写入词幕文件（默认关）
-- 诊断日志（默认关）：写 iles/LyricPatch/logs/lyricpatch.log，不走 LSPosed 日志
+- 诊断日志（默认关）：写 `files/LyricPatch/logs/lyricpatch.log`，不走 LSPosed 日志
 - 运行提示（Toast，默认开）：补全或上报成功时弹出短提示
 - 自动上报缺失歌词（默认关）：仅当官方权重 0 且社区查无结果时，上报数字音乐 ID 与客户端版本
 - 社区源：固定为 GitHub 上本仓库的 `data/{shard}/{id}.json`，设置页只读显示、不再可改
@@ -95,13 +96,14 @@
 
 ## Worker（可选）
 
-完全依赖 GitHub 也能读歌词（raw 地址）。Worker 解决两件事：为 raw 加速/代理，以及接收匿名「自动上报」。
+完全依赖 GitHub 也能读歌词（raw 地址）。Worker 解决三件事：为 raw 加速/代理，接收匿名「自动上报」，以及提供密码保护的管理后台。
 
 - `GET /lyrics/<id>.json` → 代理 GitHub raw，Cache API 缓存
 - `POST /report` → 用 GitHub Contents API 在 `requests/<id>.json` 创建请求文件（已存在则返回 duplicate）
+- `GET /admin` → 管理员后台（`ADMIN_PASSWORD` 登录）：查看待补请求、粘贴 LRC / `lines` JSON 提交歌词；Worker 写入 `data/<shard>/<id>.json` 后自动删除对应 `requests/<id>.json`
 - `GET /health`
 
-部署见 `worker/README.md`。当前已部署实例：`https://lyriccomplete.naayo.workers.dev`（`/lyrics/<id>.json` 与 `/report`）。需要 secret `GITHUB_TOKEN`（仅此仓库 Contents 读写），以及 vars `GITHUB_OWNER`、`GITHUB_REPO`、`DATA_BRANCH`。
+部署见 `worker/README.md`。当前已部署实例：`https://lyriccomplete.naayo.workers.dev`，管理后台为 `https://lyriccomplete.naayo.workers.dev/admin`。需要 secret `GITHUB_TOKEN`（仅此仓库 Contents 读写）、`ADMIN_PASSWORD`（后台登录密码）和可选的 `SESSION_SECRET`，以及 vars `GITHUB_OWNER`、`GITHUB_REPO`、`DATA_BRANCH`。
 
 ## 构建
 
@@ -111,7 +113,7 @@
 .\app\build.ps1
 ```
 
-脚本默认使用 `D:\项目\A-工具` 下的 JDK 与 SDK，可用 `JAVA_HOME` / `ANDROID_SDK_ROOT` 覆盖。产物在 `app/build/lyricpatch-0.2.4.apk`。签名 keystore 与构建产物不入库。
+脚本默认使用 `D:\项目\A-工具` 下的 JDK 与 SDK，可用 `JAVA_HOME` / `ANDROID_SDK_ROOT` 覆盖。产物在 `app/build/lyricpatch-0.2.5.apk`。签名 keystore 与构建产物不入库。
 
 ## 文档
 

@@ -114,7 +114,8 @@ final class LyricDataAdapter {
 
     /**
      * Returns 2 for word-timed, 1 for scrolling LRC, 0 for no timed lyrics /
-     * pure-music placeholder, and -1 when the object cannot be read.
+     * no lyrics, -2 for pure-music placeholder (skip completely), and -1 when
+     * the object cannot be read.
      */
     int weightOf(Object data) {
         if (data == null) {
@@ -122,7 +123,7 @@ final class LyricDataAdapter {
         }
         try {
             if (Boolean.TRUE.equals(isPureMusic.invoke(data))) {
-                return 0;
+                return -2;
             }
             String yrc = asString(getYrc.invoke(data));
             int yrcVersion = asInt(getYrcVersion.invoke(data));
@@ -133,7 +134,7 @@ final class LyricDataAdapter {
             int lrcVersion = asInt(getLrcVersion.invoke(data));
             if (lrcVersion > 0 && lrc != null && LRC_TIME_LINE.matcher(lrc).find()) {
                 if (isPurePlaceholder(lrc)) {
-                    return 0;
+                    return -2;
                 }
                 return 1;
             }

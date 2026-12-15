@@ -373,7 +373,8 @@ public final class LyricsCodec {
 
     /**
      * Returns 2 for valid word-timed lyrics, 1 for valid scrolling lyrics,
-     * 0 for no lyrics / unscrolling text / pure music, -1 when unreadable.
+     * 0 for no lyrics / unscrolling text, -2 for pure music (skip completely),
+     * -1 when unreadable.
      */
     public static int inspectOfficialWeight(String rawFileJson) {
         if (rawFileJson == null) {
@@ -386,7 +387,7 @@ public final class LyricsCodec {
         try {
             JSONObject obj = new JSONObject(raw);
             if (obj.optBoolean("pureMusic", false)) {
-                return 0;
+                return -2;
             }
             if (obj.has("lyricValid") && !obj.optBoolean("lyricValid", true)) {
                 return 0;
@@ -405,7 +406,7 @@ public final class LyricsCodec {
             int lrcVersion = (int) readLong(obj, "lrcVersion", 0L);
             if (lrcVersion > 0 && countLrcLines(lrc) > 0) {
                 if (isPurePlaceholder(lrc)) {
-                    return 0;
+                    return -2;
                 }
                 return 1;
             }
