@@ -167,6 +167,7 @@ final class CommunityRepository {
                 }
             }
             if (document != null) {
+                document = LyricsCodec.withFixedNotice(document);
                 cache.put(musicId, document);
                 failures.remove(musicId);
                 Listener current = listener;

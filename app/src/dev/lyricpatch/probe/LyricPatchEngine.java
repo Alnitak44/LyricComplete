@@ -46,6 +46,8 @@ final class LyricPatchEngine {
     private static volatile Member sV0Method;
     private static volatile Object sLastState;
     private static volatile long sLastStateId = -1L;
+    private static volatile Object sLastOfficialData;
+    private static volatile long sLastOfficialDataId = -1L;
 
     private static final ConcurrentHashMap<Long, LyricsDocument> sPersisted =
             new ConcurrentHashMap<>();
@@ -79,6 +81,12 @@ final class LyricPatchEngine {
             @Override
             public void onDocumentAvailable(long musicId, LyricsDocument document) {
                 refreshIfCurrent(musicId, document);
+            }
+        });
+        ReportClient.get().setListener(new ReportClient.Listener() {
+            @Override
+            public void onReportSucceeded(long musicId) {
+                refreshReportedNotice(musicId);
             }
         });
 
@@ -234,6 +242,10 @@ final class LyricPatchEngine {
             if (sAdapter.weightOf(data) != 0 || !sAdapter.isKnownOfficialZero(data)) {
                 return;
             }
+            if (id > 0L) {
+                sLastOfficialData = data;
+                sLastOfficialDataId = id;
+            }
             ModuleSettings settings = ModuleSettings.load();
             if (!settings.enabled) {
                 return;
@@ -242,6 +254,9 @@ final class LyricPatchEngine {
             LyricsDocument document = CommunityRepository.get().getBlocking(id, timeout);
             if (document == null) {
                 CommunityRepository.get().prefetch(id);
+                if (ReportClient.get().wasReported(id)) {
+                    showReportedNotice(param, data, state, id, settings);
+                }
                 return;
             }
             Object patched = sAdapter.buildPatched(document);
@@ -282,24 +297,86 @@ final class LyricPatchEngine {
             if (info == null) {
                 return;
             }
-            try {
-                Method i0 = sManagerClass.getMethod("I0", sLyricInfoClass);
-                i0.invoke(manager, info);
-            } catch (Throwable t) {
-                LpLog.debug(ModuleSettings.load(), "refresh I0 failed " + t);
-            }
-            try {
-                Method o0 = sManagerClass.getDeclaredMethod(
-                        "o0", sLyricInfoClass, boolean.class);
-                o0.setAccessible(true);
-                o0.invoke(manager, info, true);
-            } catch (Throwable t) {
-                LpLog.debug(ModuleSettings.load(), "refresh o0 failed " + t);
-            }
+            publishLyricInfo(manager, info);
             schedulePersist(document);
             LpLog.info("refresh after async fetch id=" + musicId);
         } catch (Throwable t) {
             LpLog.error("refreshIfCurrent", t);
+        }
+    }
+
+    /** Adds the "reported, waiting for community" line to a displayed unscrolled lyric. */
+    private static void showReportedNotice(XC_MethodHook.MethodHookParam param,
+                                            Object data, Object state, long id,
+                                            ModuleSettings settings) {
+        try {
+            Object noticed = sAdapter.buildNoticeCopy(data, LyricsCodec.NOTICE_REPORTED);
+            Object info = XposedBridge.invokeOriginalMethod(
+                    param.method, param.thisObject, new Object[]{noticed, state});
+            if (info != null) {
+                param.setResult(info);
+                LpLog.debug(settings, "report notice shown id=" + id);
+            }
+        } catch (Throwable t) {
+            LpLog.error("showReportedNotice", t);
+        }
+    }
+
+    /**
+     * ReportClient calls this on a worker thread after the report endpoint
+     * accepted the id. Rebuild the current LyricInfo with the notice line.
+     */
+    private static void refreshReportedNotice(long musicId) {
+        try {
+            if (sAdapter == null || musicId != sCurrentId || musicId != sLastStateId) {
+                return;
+            }
+            Object source = sLastOfficialData;
+            if (source == null || sLastOfficialDataId != musicId) {
+                return;
+            }
+            if (CommunityRepository.get().cached(musicId) != null) {
+                return;
+            }
+            if (sAdapter.weightOf(source) != 0 || !sAdapter.isKnownOfficialZero(source)) {
+                return;
+            }
+            Object state = sLastState;
+            Member v0 = sV0Method;
+            if (state == null || v0 == null) {
+                return;
+            }
+            Object manager = getManagerInstance();
+            if (manager == null) {
+                return;
+            }
+            Object noticed = sAdapter.buildNoticeCopy(source, LyricsCodec.NOTICE_REPORTED);
+            Object info = XposedBridge.invokeOriginalMethod(
+                    v0, manager, new Object[]{noticed, state});
+            if (info == null) {
+                return;
+            }
+            publishLyricInfo(manager, info);
+            LpLog.info("report notice shown after report id=" + musicId);
+        } catch (Throwable t) {
+            LpLog.error("refreshReportedNotice", t);
+        }
+    }
+
+    private static void publishLyricInfo(Object manager, Object info) {
+        try {
+            Method i0 = sManagerClass.getMethod("I0", sLyricInfoClass);
+            i0.invoke(manager, info);
+        } catch (Throwable t) {
+            LpLog.debug(ModuleSettings.load(), "refresh I0 failed " + t);
+        }
+        try {
+            Method o0 = sManagerClass.getDeclaredMethod(
+                    "o0", sLyricInfoClass, boolean.class);
+            o0.setAccessible(true);
+            o0.invoke(manager, info, true);
+        } catch (Throwable t) {
+            LpLog.debug(ModuleSettings.load(), "refresh o0 failed " + t);
         }
     }
 

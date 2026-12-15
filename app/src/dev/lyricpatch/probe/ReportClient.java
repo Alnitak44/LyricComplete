@@ -24,6 +24,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * configures a report URL.
  */
 final class ReportClient {
+    interface Listener {
+        void onReportSucceeded(long musicId);
+    }
+
     private static final ReportClient INSTANCE = new ReportClient();
     private static final long ATTEMPT_TTL_MS = 10 * 60_000L;
     private static final int HTTP_CONNECT_TIMEOUT_MS = 1500;
@@ -33,12 +37,21 @@ final class ReportClient {
     private final ConcurrentHashMap<Long, Long> attempts = new ConcurrentHashMap<>();
     private final AtomicBoolean loaded = new AtomicBoolean(false);
     private final Object fileLock = new Object();
+    private volatile Listener listener;
 
     private ReportClient() {
     }
 
     static ReportClient get() {
         return INSTANCE;
+    }
+
+    void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
+    boolean wasReported(long musicId) {
+        return isReported(musicId);
     }
 
     /**
@@ -143,6 +156,14 @@ final class ReportClient {
                 markReported(musicId);
                 LpLog.info("report ok id=" + musicId + " code=" + code);
                 LpToast.show(settings, "LyricPatch：已上报缺失歌词（ID " + musicId + "）");
+                Listener current = listener;
+                if (current != null) {
+                    try {
+                        current.onReportSucceeded(musicId);
+                    } catch (Throwable t) {
+                        LpLog.error("report listener", t);
+                    }
+                }
             } else {
                 LpLog.info("report http id=" + musicId + " code=" + code);
             }

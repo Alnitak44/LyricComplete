@@ -21,6 +21,8 @@ import java.util.regex.Pattern;
 public final class LyricsCodec {
     public static final int MAX_INPUT_CHARS = 2 * 1024 * 1024;
     public static final int MAX_LINES = 5000;
+    public static final String NOTICE_FIXED = "Fixed by LyricComplete";
+    public static final String NOTICE_REPORTED = "已上报无轴音乐，等待社区补充";
     private static final int MAX_WORDS_PER_LINE = 2000;
 
     private static final Pattern LRC_TIME_LINE = Pattern.compile(
@@ -29,6 +31,8 @@ public final class LyricsCodec {
             "\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]");
     private static final Pattern LRC_METADATA = Pattern.compile(
             "^\\[[A-Za-z#]+:[^\\]]*\\]$");
+    private static final Pattern LRC_JSON_TIME_ZERO = Pattern.compile(
+            "(?m)^(\\s*\\{\\s*\"t\"\\s*:\\s*)0(\\s*[,}])");
     private static final Pattern YRC_TIME_LINE = Pattern.compile(
             "^\\[(\\d+),(\\d+)\\](.*)$");
     private static final Pattern YRC_WORD_TAG = Pattern.compile(
@@ -112,6 +116,106 @@ public final class LyricsCodec {
             return parseStructuredLines(requestedId, obj, lines, source, version);
         }
         return parseRawStrings(requestedId, obj, source, version);
+    }
+
+    /**
+     * Adds the community-repair notice as the first (00:00.00) lyric line.
+     * Any existing zero-time line is moved one millisecond later so the
+     * notice stays first and the original line is not lost.
+     */
+    public static LyricsDocument withFixedNotice(LyricsDocument doc) {
+        if (doc == null) {
+            return null;
+        }
+        String lrc = prependNotice(doc.getLrc(), NOTICE_FIXED);
+        String yrc = doc.getYrc();
+        if (yrc != null && !yrc.isEmpty()) {
+            yrc = prependYrcNotice(yrc, NOTICE_FIXED);
+        }
+        return new LyricsDocument(doc.getMusicId(), doc.getWeight(), lrc, yrc,
+                doc.getLrcTranslation(), doc.getYrcTranslation(),
+                doc.getLrcRomanization(), doc.getYrcRomanization(),
+                doc.getSource(), doc.getVersion(), doc.getLineCount() + 1);
+    }
+
+    /**
+     * Prefixes a plain LRC text with "[00:00.00]notice". Existing timestamps
+     * equal to zero are shifted to one millisecond (both standard LRC tags
+     * and the JSON credit lines used by NetEase).
+     */
+    public static String prependNotice(String lrc, String notice) {
+        String body = lrc == null ? "" : lrc;
+        body = shiftZeroStartTimes(body);
+        String marker = "[00:00.00]" + (notice == null ? "" : notice);
+        if (body.isEmpty()) {
+            return marker;
+        }
+        return marker + "\n" + body;
+    }
+
+    private static String shiftZeroStartTimes(String text) {
+        if (text == null || text.isEmpty()) {
+            return text == null ? "" : text;
+        }
+        Matcher json = LRC_JSON_TIME_ZERO.matcher(text);
+        StringBuffer jsonOut = new StringBuffer();
+        while (json.find()) {
+            json.appendReplacement(jsonOut, Matcher.quoteReplacement(
+                    json.group(1) + "1" + json.group(2)));
+        }
+        json.appendTail(jsonOut);
+
+        Matcher tags = LRC_TAG.matcher(jsonOut.toString());
+        StringBuffer out = new StringBuffer();
+        while (tags.find()) {
+            if (lrcTagMillis(tags) == 0L) {
+                tags.appendReplacement(out, "[00:00.001]");
+            } else {
+                tags.appendReplacement(out, Matcher.quoteReplacement(tags.group()));
+            }
+        }
+        tags.appendTail(out);
+        return out.toString();
+    }
+
+    private static long lrcTagMillis(Matcher tag) {
+        try {
+            long minutes = Long.parseLong(tag.group(1));
+            int seconds = Integer.parseInt(tag.group(2));
+            String fraction = tag.group(3);
+            long millis = 0L;
+            if (fraction != null) {
+                millis = Long.parseLong((fraction + "000").substring(0, 3));
+            }
+            return minutes * 60000L + seconds * 1000L + millis;
+        } catch (Throwable t) {
+            return -1L;
+        }
+    }
+
+    private static String prependYrcNotice(String yrc, String notice) {
+        String[] lines = yrc.split("\\r?\\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            Matcher matcher = YRC_TIME_LINE.matcher(lines[i]);
+            if (!matcher.matches()) {
+                continue;
+            }
+            try {
+                if (Long.parseLong(matcher.group(1)) != 0L) {
+                    continue;
+                }
+                long duration = Long.parseLong(matcher.group(2));
+                String rest = matcher.group(3);
+                if (rest.startsWith("(0,")) {
+                    rest = "(1," + rest.substring(3);
+                }
+                lines[i] = "[1," + Math.max(1L, duration - 1L) + "]" + rest;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        String shifted = String.join("\n", lines);
+        String marker = "[0,3000](0,3000,0)" + (notice == null ? "" : notice);
+        return shifted.isEmpty() ? marker : marker + "\n" + shifted;
     }
 
     /**

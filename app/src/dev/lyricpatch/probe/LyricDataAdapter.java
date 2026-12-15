@@ -3,6 +3,7 @@ package dev.lyricpatch.probe;
 import java.lang.reflect.Method;
 import java.util.regex.Pattern;
 
+import dev.lyricpatch.probe.core.LyricsCodec;
 import dev.lyricpatch.probe.core.LyricsDocument;
 
 /**
@@ -194,6 +195,53 @@ final class LyricDataAdapter {
         setTransUserId.invoke(data, 0L);
         setTransUserTime.invoke(data, 0L);
         return data;
+    }
+
+    /**
+     * Display-only copy of an official weight-0 LyricData with a notice line
+     * prepended to its lrc text. Never persist this copy: its timestamped
+     * notice would make the cache look like a normal scrolling lyric.
+     */
+    Object buildNoticeCopy(Object source, String notice) throws Exception {
+        Object data = dataClass.getDeclaredConstructor().newInstance();
+        copyReadableFields(source, data);
+        String originalLrc = asString(getLrc.invoke(source));
+        setLrc.invoke(data, LyricsCodec.prependNotice(originalLrc, notice));
+        if (asInt(getLrcVersion.invoke(source)) <= 0) {
+            setLrcVersion.invoke(data, 1);
+        }
+        setLyricInfoType.invoke(data, loadedOrUpdate);
+        return data;
+    }
+
+    private void copyReadableFields(Object source, Object target) {
+        for (Method getter : dataClass.getMethods()) {
+            if (getter.getParameterCount() != 0) {
+                continue;
+            }
+            String name = getter.getName();
+            String property;
+            if (name.startsWith("get") && name.length() > 3) {
+                property = name.substring(3);
+            } else if (name.startsWith("is") && name.length() > 2) {
+                property = name.substring(2);
+            } else {
+                continue;
+            }
+            if ("Class".equals(property)) {
+                continue;
+            }
+            Method setter;
+            try {
+                setter = dataClass.getMethod("set" + property, getter.getReturnType());
+            } catch (NoSuchMethodException e) {
+                continue;
+            }
+            try {
+                setter.invoke(target, getter.invoke(source));
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private static String asString(Object value) {
