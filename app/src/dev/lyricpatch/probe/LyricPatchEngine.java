@@ -475,7 +475,6 @@ final class LyricPatchEngine {
         if (!settings.enabled) {
             return false;
         }
-        backupLrcCache(document.getMusicId());
         boolean cacheWritten = false;
         try {
             Object patched = sAdapter.buildPatched(document);
@@ -542,7 +541,6 @@ final class LyricPatchEngine {
             if (!dir.exists() && !dir.mkdirs()) {
                 return;
             }
-            backupLyriconDownload(document.getMusicId(), files);
             String json = LyricsCodec.toLyriconDownloadJson(document);
             boolean ok = writeAtomic(new File(dir, Long.toString(document.getMusicId())), json);
             if (ok) {
@@ -550,51 +548,6 @@ final class LyricPatchEngine {
             }
         } catch (Throwable t) {
             LpLog.debug(settings, "lyricon write failed " + t);
-        }
-    }
-
-    private static void backupLrcCache(long musicId) {
-        try {
-            Application application = AndroidAppHelper.currentApplication();
-            if (application == null) {
-                return;
-            }
-            File files = application.getExternalFilesDir(null);
-            if (files == null) {
-                return;
-            }
-            File source = new File(new File(files, "LrcCache"), Long.toString(musicId));
-            File backup = new File(new File(new File(new File(files, "LyricPatch"),
-                    "backup"), "LrcCache"), Long.toString(musicId) + ".orig");
-            ensureBackup(source, backup);
-        } catch (Throwable t) {
-            LpLog.debug(ModuleSettings.load(), "lrc backup failed " + t);
-        }
-    }
-
-    private static void backupLyriconDownload(long musicId, File files) {
-        try {
-            File source = new File(new File(files, "LyriconDownload"), Long.toString(musicId));
-            File backup = new File(new File(new File(new File(files, "LyricPatch"),
-                    "backup"), "LyriconDownload"), Long.toString(musicId) + ".orig");
-            ensureBackup(source, backup);
-        } catch (Throwable t) {
-            LpLog.debug(ModuleSettings.load(), "lyricon backup failed " + t);
-        }
-    }
-
-    private static void ensureBackup(File source, File backup) {
-        try {
-            if (!source.isFile() || backup.exists()) {
-                return;
-            }
-            File parent = backup.getParentFile();
-            if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                return;
-            }
-            Files.copy(source.toPath(), backup.toPath(), StandardCopyOption.COPY_ATTRIBUTES);
-        } catch (Throwable t) {
-            LpLog.debug(ModuleSettings.load(), "backup failed " + t);
         }
     }
 
