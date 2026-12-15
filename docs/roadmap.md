@@ -1,23 +1,24 @@
 # 路线图与待确认事项
 
-更新：2026-12-15 · 客户端 0.2.5
+更新：2026-12-15 · 客户端 0.2.6
 
 ## 已定的核心约束
 
 - 只补官方缺漏：官方逐字（2）不动、官方普通滚动（1）不动；只有官方确定为 0（无歌词 / 不滚动 / 纯文本）才查社区。纯音乐（-2）完全跳过：不查社区、不上报。
 - 本地权重只作为「官方缓存结果」的快速判据；本地文件不存在、加载中、错误（-1）不当作 0。
-- 社区只存带轴基础歌词（`lines` + 可选 `words`），LRC / YRC / 网易 JSON / 词幕 JSON 都由本地生成。
+- 社区只存普通 LRC 文本（行级时间轴，权重 1），不再存 JSON / `words`；YRC / 网易 JSON / 词幕 JSON 都由本地生成。
 - 默认不写 `LyriconDownload/`；设置里单独开关「同时写入词幕文件」。
-- 社区数据完全放 GitHub：`data/<id % 100 两位>/<id>.json`；`requests/<id>.json` 存待补请求。
+- 社区数据完全放 GitHub：`data/<id % 100 两位>/<id>.lrc`；`requests/<id>.json` 存待补请求。
 
 ## 已完成
 
+- 0.2.6：社区仓库改为只存普通 `.lrc` 文本（`data/<shard>/<id>.lrc`），删除 JSON Schema；客户端、Worker、管理后台、校验器同步改为解析/校验/写入 LRC。
 - 0.2.0：真机主链路验证通过。3391772362（官方权重 0）→ 本地社区稿 → `LrcCache` 写盘 → 网易云歌词页滚动并高亮。
 - 0.2.1：诊断日志改写到 `files/LyricPatch/logs/lyricpatch.log`；设置页尝试修复 prefs 权限（待真机复验）。
-- 0.2.5：纯音乐独立为 -2 跳过；Worker 新增密码登录的管理后台（查看 requests、粘贴 LRC/JSON 提交歌词，写入 data 后自动删除对应 requests 文件）。
+- 0.2.5：纯音乐独立为 -2 跳过；Worker 新增密码登录的管理后台（查看 requests、粘贴 LRC 提交歌词，写入 data 后自动删除对应 requests 文件）。
 - 0.2.4：补全 / 上报成功时弹出 Toast（可在设置关闭），关键运行事件始终写入日志文件。
 - 0.2.3：设置页前端调整：总开关独立置顶；社区源固定为 GitHub（移除可编辑输入框）；上报地址仅在开启自动上报时展开（高度 + 淡入动画）。
-- 0.2.2：默认社区源指向本仓库 `data/{shard}/{id}.json`；`{shard}` 占位符；可选「自动上报」：官方权重 0 且社区查无结果时上报数字音乐 ID（`ReportClient` → Worker `/report` → `requests/<id>.json`）；设置页新增开关与上报地址；仓库、CI 校验器、Schema、Worker 已建立。
+- 0.2.2：默认社区源指向本仓库 `data/{shard}/{id}.lrc`；`{shard}` 占位符；可选「自动上报」：官方权重 0 且社区查无结果时上报数字音乐 ID（`ReportClient` → Worker `/report` → `requests/<id>.json`）；设置页新增开关与上报地址；仓库、CI 校验器、Worker 已建立。
 
 ## 下一步
 
@@ -32,7 +33,7 @@
 
 - 版本适配：hook 点（`module.lyric.e#k0/S/v0`、`LyricData` 字段）启动时探测，缺字段就禁用对应功能而不是崩。
 - 处理异步晚到：`refreshIfCurrent` 的 `o0` 在 listener 已清空时是 no-op，需确认是否要强制重新走一次加载。
-- 明确逐字（yrc）在 `v0` 的启用条件（`e$d.f74334h`），确认社区权重 2 的实际显示路径。
+- 明确逐字（yrc）在 `v0` 的启用条件（`e$d.f74334h`）；社区稿只提供权重 1 的普通滚动。
 - 设置项：手动刷新、单曲停用、日志导出。
 - 客户端解析 GitHub raw 失败时的重试策略（当前失败 TTL 30 秒）。
 
@@ -46,7 +47,7 @@
 ### 0.5 数据量与可用性
 
 - GitHub 仓库单文件 2 MB 上限足够（单首歌词通常 5–100 KB），全仓库建议控制在 1 GB 内。
-- 若 raw.githubusercontent.com 访问慢：部署 `worker/` 代理（`/lyrics/<id>.json`）。
+- 若 raw.githubusercontent.com 访问慢：部署 `worker/` 代理（`/lyrics/<id>.lrc`）。
 - 若上报量过大：Cloudflare Rate Limiting 或 Worker 内加 token（`REPORT_TOKEN`）。
 - 可选索引文件 / manifest 以减少 404（目前不必要）。
 

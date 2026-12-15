@@ -7,8 +7,10 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,6 +25,10 @@ public final class LyricsCodec {
 
     private static final Pattern LRC_TIME_LINE = Pattern.compile(
             "^\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\](.*)$");
+    private static final Pattern LRC_TAG = Pattern.compile(
+            "\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]");
+    private static final Pattern LRC_METADATA = Pattern.compile(
+            "^\\[[A-Za-z#]+:[^\\]]*\\]$");
     private static final Pattern YRC_TIME_LINE = Pattern.compile(
             "^\\[(\\d+),(\\d+)\\](.*)$");
     private static final Pattern YRC_WORD_TAG = Pattern.compile(
@@ -44,9 +50,11 @@ public final class LyricsCodec {
     }
 
     /**
-     * Parses a community payload.
+     * Parses a community payload. The canonical community format is a plain
+     * LRC text file ({@code [mm:ss.xxx]text} lines). The legacy structured
+     * JSON payload is still accepted as a compatibility fallback.
      *
-     * Preferred schema:
+     * Legacy schema:
      *   {"musicId":123,"lines":[{"start":0,"end":1800,"text":"...","words":[
      *      {"start":0,"end":600,"text":"..."}]}],
      *    "translation":[{"start":0,"text":"..."}],"romanization":[...]}
@@ -64,6 +72,12 @@ public final class LyricsCodec {
         String cleaned = stripBom(json).trim();
         if (cleaned.isEmpty()) {
             throw new FormatException("community payload is empty");
+        }
+        if (cleaned.charAt(0) == '[') {
+            return parsePlainLrc(requestedId, cleaned);
+        }
+        if (cleaned.charAt(0) != '{') {
+            throw new FormatException("community payload is not LRC text");
         }
 
         final JSONObject obj;
@@ -98,6 +112,88 @@ public final class LyricsCodec {
             return parseStructuredLines(requestedId, obj, lines, source, version);
         }
         return parseRawStrings(requestedId, obj, source, version);
+    }
+
+    /**
+     * Parses ordinary LRC text into a line-timed LyricsDocument (weight 1).
+     * Metadata tags such as [ti:...] are ignored. Multiple leading time tags
+     * on one line are expanded, entries are sorted and exact duplicates dropped.
+     */
+    private static LyricsDocument parsePlainLrc(long requestedId, String text)
+            throws FormatException {
+        List<SimpleLine> entries = new ArrayList<>();
+        String[] rawLines = text.split("\\r?\\n", -1);
+        for (int i = 0; i < rawLines.length; i++) {
+            String line = rawLines[i].trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            List<Long> starts = new ArrayList<>();
+            int pos = 0;
+            while (pos < line.length()) {
+                Matcher matcher = LRC_TAG.matcher(line);
+                matcher.region(pos, line.length());
+                if (!matcher.lookingAt()) {
+                    break;
+                }
+                int seconds = Integer.parseInt(matcher.group(2));
+                if (seconds > 59) {
+                    throw new FormatException("invalid seconds in LRC line " + (i + 1));
+                }
+                long minutes = Long.parseLong(matcher.group(1));
+                String fraction = matcher.group(3);
+                long millis = 0L;
+                if (fraction != null) {
+                    millis = Long.parseLong((fraction + "000").substring(0, 3));
+                }
+                starts.add(minutes * 60000L + seconds * 1000L + millis);
+                pos = matcher.end();
+            }
+            if (starts.isEmpty()) {
+                if (LRC_METADATA.matcher(line).matches()) {
+                    continue;
+                }
+                throw new FormatException("not a timed LRC line: " + (i + 1));
+            }
+            String lyric = sanitizeInlineText(line.substring(pos)).trim();
+            if (lyric.isEmpty()) {
+                continue;
+            }
+            for (long start : starts) {
+                entries.add(new SimpleLine(start, lyric));
+            }
+        }
+        if (entries.isEmpty()) {
+            throw new FormatException("LRC has no usable timed lines");
+        }
+        if (entries.size() > MAX_LINES) {
+            throw new FormatException("too many LRC lines: " + entries.size());
+        }
+        Collections.sort(entries, new Comparator<SimpleLine>() {
+            @Override
+            public int compare(SimpleLine left, SimpleLine right) {
+                return Long.compare(left.start, right.start);
+            }
+        });
+        List<SimpleLine> unique = new ArrayList<>(entries.size());
+        Set<String> seen = new HashSet<>();
+        for (SimpleLine entry : entries) {
+            if (seen.add(entry.start + "|" + entry.text)) {
+                unique.add(entry);
+            }
+        }
+        if (unique.size() > MAX_LINES) {
+            throw new FormatException("too many LRC lines: " + unique.size());
+        }
+        StringBuilder lrc = new StringBuilder();
+        for (SimpleLine entry : unique) {
+            appendLine(lrc, formatLrcTimestamp(entry.start) + entry.text);
+        }
+        if (isPurePlaceholder(lrc.toString())) {
+            throw new FormatException("community payload is a pure-music placeholder");
+        }
+        return new LyricsDocument(requestedId, 1, lrc.toString(),
+                "", "", "", "", "", "community", 1, unique.size());
     }
 
     private static LyricsDocument parseStructuredLines(long requestedId, JSONObject obj,

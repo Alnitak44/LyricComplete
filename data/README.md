@@ -1,41 +1,32 @@
 # 社区歌词数据
 
-本目录存放社区维护的歌词正文，**一首歌一个文件**：
+本目录存放社区维护的歌词正文，**一首歌一个文件**，内容就是普通 LRC 纯文本：
 
 ```
-data/<musicId % 100 的两位补零>/<musicId>.json
+data/<musicId % 100 的两位补零>/<musicId>.lrc
 ```
 
-例如音乐 ID `3391772362` 的文件是 `data/62/3391772362.json`。
+例如音乐 ID `3391772362` 的文件是 `data/62/3391772362.lrc`。
 
 ## 文件格式
 
-```json
-{
-  "musicId": 3391772362,
-  "version": 1,
-  "source": "community",
-  "lines": [
-    {"start": 12340, "end": 16000, "text": "一行歌词"}
-  ]
-}
+```lrc
+[00:12.340]第一句歌词
+[00:16.800]第二句歌词
 ```
 
-- `musicId` 必须与文件名一致。
-- `lines` 不能为空，按 `start` 升序；时间单位毫秒，`end >= start`。
-- 带 `words` 的行（逐字）为权重 2；没有 `words` 的为普通滚动，权重 1。
-  `words` 的每项形如 `{"start": 12340, "end": 13000, "text": "一行 "}`，文本拼接应等于该行 `text`。
-- 可选 `translation` / `romanization`：`[{"start": 12340, "text": "..."}]`。
-- 不要写 `pureMusic: true`，不要把没有时间轴的纯文本当作歌词提交。
-- 单文件不超过 2 MB，行数不超过 5000。
-
-完整约束见 `schema/lyric-v1.schema.json` 与 `scripts/validate.py`。
+- 文件名必须是 `<musicId>.lrc`，所在目录必须是 `musicId % 100` 的两位补零。
+- 每行以 `[mm:ss.xx]` 或 `[mm:ss.xxx]` 开头；支持一行写多个时间标签。
+- 只存**行级时间轴**的普通滚动歌词（权重 1）；逐字、翻译、罗马音、YRC 等由客户端本地生成，不在仓库中保存。
+- 可以保留 `[ti:...]`、`[ar:...]` 等标准元数据行（客户端会忽略）。
+- 至少有一行带时间轴的歌词；不允许纯音乐占位；单文件不超过 2 MB，时间轴行数不超过 5000。
+- 校验：`python scripts/validate.py data requests`。
 
 ## 贡献流程
 
-1. Fork 仓库，新建或修改对应的 `<id>.json`。
+1. Fork 仓库，新建或修改 `data/<shard>/<id>.lrc`。
 2. 运行 `python scripts/validate.py data requests` 确认通过。
 3. 提交 PR，CI 自动校验，维护者审核后合并。
 4. 如果存在同 ID 的 `requests/<id>.json`，请在同一 PR 里删除它。
 
-同一 ID 再次提交更高权重的歌词（例如把普通滚动升级为逐字）时，直接把 `version` 加一并替换文件内容。
+同一 ID 有新版本歌词时，直接覆盖该 `.lrc` 文件即可（Git 历史保留旧版本）。

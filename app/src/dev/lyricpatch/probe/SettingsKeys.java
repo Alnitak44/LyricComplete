@@ -21,7 +21,7 @@ public final class SettingsKeys {
      * sharded by the last two digits of the music id.
      */
     public static final String DEFAULT_SOURCE_URL =
-            "https://raw.githubusercontent.com/Alnitak44/LyricComplete/main/data/{shard}/{id}.json";
+            "https://raw.githubusercontent.com/Alnitak44/LyricComplete/main/data/{shard}/{id}.lrc";
 
     /**
      * Default auto-report endpoint: the LyricComplete Worker deployed on

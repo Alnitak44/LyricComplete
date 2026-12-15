@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         提交前请先搜索是否已有相同音乐 ID 的 issue。
-        如果有现成的带时间轴歌词，请直接按 README 的贡献流程提交 `data/<shard>/<id>.json` 的 PR。
+        如果有现成的带时间轴歌词，请直接按 README 的贡献流程提交 `data/<shard>/<id>.lrc` 的 PR。
   - type: input
     id: music_id
     attributes:

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Validate LyricComplete community data.
 
+Community lyrics are plain LRC text files:
+    data/<musicId % 100, two digits>/<musicId>.lrc
+
 Usage:
     python scripts/validate.py [data_dir] [requests_dir]
 
@@ -10,13 +13,15 @@ Exit code 0 = valid, 1 = errors printed.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_LINES = 5000
-MAX_WORDS_PER_LINE = 2000
-MAX_TIMED_TEXT_ITEMS = 5000
+
+TIME_TAG = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+METADATA_TAG = re.compile(r"^\[[A-Za-z#]+:[^\]]*\]$")
 
 
 def is_int(value) -> bool:
@@ -30,26 +35,6 @@ def display(path: Path) -> str:
         return str(path)
 
 
-def validate_timed_text(value, key: str, rel: str, errors: list[str]) -> None:
-    if isinstance(value, str):
-        return
-    if not isinstance(value, list):
-        errors.append(f"{rel}: {key} must be an array or a string")
-        return
-    if len(value) > MAX_TIMED_TEXT_ITEMS:
-        errors.append(f"{rel}: {key} has too many items ({len(value)})")
-        return
-    for i, item in enumerate(value):
-        where = f"{rel}: {key}[{i}]"
-        if not isinstance(item, dict):
-            errors.append(f"{where} must be an object")
-            continue
-        if not is_int(item.get("start")) or item["start"] < 0:
-            errors.append(f"{where}.start must be an integer >= 0")
-        if not isinstance(item.get("text"), str) or not item["text"].strip():
-            errors.append(f"{where}.text must be a non-empty string")
-
-
 def validate_lyric(path: Path) -> list[str]:
     errors: list[str] = []
     rel = display(path)
@@ -57,6 +42,8 @@ def validate_lyric(path: Path) -> list[str]:
     if not stem.isdigit():
         return [f"{rel}: file name must be a numeric music id"]
     music_id = int(stem)
+    if music_id <= 0:
+        errors.append(f"{rel}: music id must be > 0")
     if path.parent.name != f"{music_id % 100:02d}":
         errors.append(
             f"{rel}: directory must be {music_id % 100:02d}/ for musicId {music_id}"
@@ -68,83 +55,57 @@ def validate_lyric(path: Path) -> list[str]:
     if size > MAX_FILE_BYTES:
         errors.append(f"{rel}: file is too large ({size} bytes > {MAX_FILE_BYTES})")
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except Exception as exc:
-        return [f"{rel}: invalid JSON: {exc}"]
-    if not isinstance(data, dict):
-        return [f"{rel}: top level must be an object"]
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        return [f"{rel}: not valid UTF-8: {exc}"]
 
-    if not is_int(data.get("musicId")) or data.get("musicId") != music_id:
-        errors.append(f"{rel}: musicId must equal the file name ({music_id})")
-    if data.get("pureMusic") is True:
-        errors.append(f"{rel}: pureMusic must not be true")
-    if "version" in data and (not is_int(data["version"]) or data["version"] < 1):
-        errors.append(f"{rel}: version must be an integer >= 1")
-    if "source" in data and not isinstance(data["source"], str):
-        errors.append(f"{rel}: source must be a string")
+    entries = 0
+    has_text = False
+    all_placeholder = True
+    for number, raw_line in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        pos = 0
+        starts: list[int] = []
+        bad = False
+        while True:
+            match = TIME_TAG.match(line, pos)
+            if not match:
+                break
+            seconds = int(match.group(2))
+            if seconds > 59:
+                errors.append(f"{rel}: line {number}: seconds must be <= 59")
+                bad = True
+                break
+            fraction = match.group(3)
+            millis = int((fraction + "000")[:3]) if fraction else 0
+            starts.append(int(match.group(1)) * 60000 + seconds * 1000 + millis)
+            pos = match.end()
+        if bad:
+            continue
+        if not starts:
+            if METADATA_TAG.match(line):
+                continue
+            errors.append(f"{rel}: line {number}: not a [mm:ss.xx]lyric line")
+            continue
+        lyric = line[pos:].strip()
+        if not lyric:
+            continue
+        if re.search(r"\[\d{1,3}:\d{1,2}", lyric):
+            errors.append(f"{rel}: line {number}: time tags must all be at the start of the line")
+        for _start in starts:
+            entries += 1
+            has_text = True
+            if "纯音乐" not in lyric and "純音樂" not in lyric:
+                all_placeholder = False
 
-    lines = data.get("lines")
-    if not isinstance(lines, list) or not lines:
-        errors.append(f"{rel}: lines must be a non-empty array")
-    elif len(lines) > MAX_LINES:
-        errors.append(f"{rel}: too many lines ({len(lines)} > {MAX_LINES})")
-    else:
-        previous_start = -1
-        for i, line in enumerate(lines):
-            where = f"{rel}: lines[{i}]"
-            if not isinstance(line, dict):
-                errors.append(f"{where} must be an object")
-                continue
-            start = line.get("start")
-            end = line.get("end")
-            text = line.get("text")
-            if not is_int(start) or start < 0:
-                errors.append(f"{where}.start must be an integer >= 0")
-            else:
-                if start < previous_start:
-                    errors.append(f"{where}.start must not go backwards")
-                previous_start = max(previous_start, start)
-            if not is_int(end) or end < 0:
-                errors.append(f"{where}.end must be an integer >= 0")
-            elif is_int(start) and end < start:
-                errors.append(f"{where}.end must be >= start")
-            if not isinstance(text, str) or not text.strip():
-                errors.append(f"{where}.text must be a non-empty string")
-
-            words = line.get("words")
-            if words is None:
-                continue
-            if not isinstance(words, list) or not words:
-                errors.append(f"{where}.words must be a non-empty array when present")
-                continue
-            if len(words) > MAX_WORDS_PER_LINE:
-                errors.append(f"{where}.words has too many items ({len(words)})")
-                continue
-            previous_word_start = -1
-            for j, word in enumerate(words):
-                word_where = f"{where}.words[{j}]"
-                if not isinstance(word, dict):
-                    errors.append(f"{word_where} must be an object")
-                    continue
-                word_start = word.get("start")
-                word_end = word.get("end")
-                word_text = word.get("text")
-                if not is_int(word_start) or word_start < 0:
-                    errors.append(f"{word_where}.start must be an integer >= 0")
-                else:
-                    if word_start < previous_word_start:
-                        errors.append(f"{word_where}.start must not go backwards")
-                    previous_word_start = max(previous_word_start, word_start)
-                if not is_int(word_end) or word_end < 0:
-                    errors.append(f"{word_where}.end must be an integer >= 0")
-                elif is_int(word_start) and word_end < word_start:
-                    errors.append(f"{word_where}.end must be >= start")
-                if not isinstance(word_text, str) or not word_text:
-                    errors.append(f"{word_where}.text must be a non-empty string")
-
-    for key in ("translation", "romanization"):
-        if key in data:
-            validate_timed_text(data[key], key, rel, errors)
+    if not has_text:
+        errors.append(f"{rel}: no time-tagged lyric lines")
+    if entries > MAX_LINES:
+        errors.append(f"{rel}: too many time-tagged lines ({entries} > {MAX_LINES})")
+    if has_text and all_placeholder:
+        errors.append(f"{rel}: pure-music placeholder text is not allowed")
     return errors
 
 
@@ -176,8 +137,13 @@ def main(argv: list[str]) -> int:
     request_count = 0
 
     if data_dir.is_dir():
-        for path in sorted(data_dir.rglob("*.json")):
-            if path.name.startswith("."):
+        for path in sorted(data_dir.rglob("*")):
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            if path.name == "README.md":
+                continue
+            if path.suffix != ".lrc":
+                errors.append(f"{display(path)}: data directory only allows .lrc files")
                 continue
             lyric_count += 1
             errors.extend(validate_lyric(path))

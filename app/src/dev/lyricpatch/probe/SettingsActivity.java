@@ -193,7 +193,7 @@ public final class SettingsActivity extends Activity {
 
         TextView path = text(
                 "/storage/emulated/0/Android/data/com.netease.cloudmusic/files/\n"
-                        + "LyricPatch/community/<音乐ID>.json",
+                        + "LyricPatch/community/<音乐ID>.lrc",
                 11, TEXT_SOFT, Typeface.NORMAL, 0f);
         path.setTypeface(Typeface.MONOSPACE);
         path.setTextIsSelectable(true);
@@ -587,7 +587,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "0.2.5";
+        return "0.2.6";
     }
 
     private void configureWindow() {

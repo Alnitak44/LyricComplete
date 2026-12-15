@@ -244,8 +244,8 @@ final class CommunityRepository {
             String value = template.replace("{id}", Long.toString(musicId))
                     .replace("{shard}", String.format(Locale.ROOT, "%02d", musicId % 100));
             if (!hasPlaceholder) {
-                value = value.endsWith("/") ? value + musicId + ".json"
-                        : value + "/" + musicId + ".json";
+                value = value.endsWith("/") ? value + musicId + ".lrc"
+                        : value + "/" + musicId + ".lrc";
             }
             URL url = new URL(value);
             String protocol = url.getProtocol();
@@ -256,7 +256,7 @@ final class CommunityRepository {
             connection.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
             connection.setReadTimeout(HTTP_READ_TIMEOUT_MS);
             connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Accept", "text/plain");
             connection.setRequestProperty("User-Agent", "LyricPatch/" + ModuleSettings.VERSION_NAME);
             int code = connection.getResponseCode();
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
@@ -267,9 +267,9 @@ final class CommunityRepository {
                 LpLog.debug(settings, "community http miss id=" + musicId + " code=" + code);
                 return HttpResult.miss(false);
             }
-            String json = readLimited(connection.getInputStream(), LyricsCodec.MAX_INPUT_CHARS);
+            String text = readLimited(connection.getInputStream(), LyricsCodec.MAX_INPUT_CHARS);
             try {
-                LyricsDocument document = LyricsCodec.parseCommunity(musicId, json);
+                LyricsDocument document = LyricsCodec.parseCommunity(musicId, text);
                 LpLog.info("community http hit id=" + musicId
                         + " weight=" + document.getWeight()
                         + " lines=" + document.getLineCount());
@@ -323,7 +323,7 @@ final class CommunityRepository {
                 return null;
             }
             return new File(new File(new File(files, "LyricPatch"), "community"),
-                    Long.toString(musicId) + ".json");
+                    Long.toString(musicId) + ".lrc");
         } catch (Throwable t) {
             return null;
         }
