@@ -98,9 +98,9 @@
 - `GET /admin` → 管理员后台（`ADMIN_PASSWORD` 登录）：待补请求列表带歌名、歌手、封面和搜索筛选；编辑器带 LRC 实时预览；Worker 写入 `data/<shard>/<id>.lrc` 后自动删除对应 `requests/<id>.json`；支持删除请求和删除已有歌词
 - `GET /health`
 
-`/report` 有内置防滥用（Durable Object 计数）：每 IP 每分钟 6 次、每 IP 每天 20 次、全站每天 200 次上报预算；上报前会校验 ID 是否真实歌曲，假 ID 直接 404，已存在请求或已有歌词不重复写；`/admin/api/login` 每 IP 每分钟限 10 次；`/lyrics` 回源也限速（每 IP 每分钟 60 次、全站每天 30000 次，缓存命中不计数）。阈值在 `worker/wrangler.toml` 的 `[vars]` 里，细节见 `worker/README.md`。
+`/report` 有内置防滥用（Durable Object 计数）：每 IP 每分钟 6 次、每 IP 每天 20 次、全站每天 200 次上报预算；上报前会校验 ID 是否真实歌曲，假 ID 直接 404，已存在请求或已有歌词不重复写；`/lyrics` 回源也限速（每 IP 每分钟 60 次、全站每天 30000 次，缓存命中不计数）。管理后台只接受 HTTPS；登录失败按 IP 持久计数，连续 5 次后指数退避，单 IP 每天最多 40 次、全站每天最多 500 次错误；管理写操作每 IP 每分钟最多 20 次。阈值在 `worker/wrangler.toml` 的 `[vars]` 里，细节见 `worker/README.md`。
 
-部署见 `worker/README.md`。当前已部署实例：`https://lyriccomplete.nayo.indevs.in`（别名 `https://lyriccomplete.naayo.workers.dev`），管理后台为 `https://lyriccomplete.nayo.indevs.in/admin`。需要 secret `GITHUB_TOKEN`（仅此仓库 Contents 读写）、`ADMIN_PASSWORD`（后台登录密码）和可选的 `SESSION_SECRET`，以及 vars `GITHUB_OWNER`、`GITHUB_REPO`、`DATA_BRANCH`。
+部署见 `worker/README.md`。当前已部署实例：`https://lyriccomplete.nayo.indevs.in`（别名 `https://lyriccomplete.naayo.workers.dev`），管理后台为 `https://lyriccomplete.nayo.indevs.in/admin`。需要 secret `GITHUB_TOKEN`（仅此仓库 Contents 读写）、`ADMIN_PASSWORD`（后台登录密码）和独立的 `SESSION_SECRET`（必填；轮换任一密钥会立即使旧登录会话失效），以及 vars `GITHUB_OWNER`、`GITHUB_REPO`、`DATA_BRANCH`。
 
 ## 构建
 
