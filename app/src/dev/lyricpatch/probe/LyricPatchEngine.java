@@ -8,12 +8,14 @@ import android.os.Looper;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -48,6 +50,9 @@ final class LyricPatchEngine {
     private static volatile long sLastStateId = -1L;
     private static volatile Object sLastOfficialData;
     private static volatile long sLastOfficialDataId = -1L;
+    /** Snapshot of LrcLoaderManager.f74319e's listener list, taken before it is removed. */
+    private static volatile Object sLastListenerList;
+    private static volatile long sLastListenerListId = -1L;
 
     private static final ConcurrentHashMap<Long, LyricsDocument> sPersisted =
             new ConcurrentHashMap<>();
@@ -238,6 +243,7 @@ final class LyricPatchEngine {
                 sLastState = state;
                 sLastStateId = id;
                 sV0Method = param.method;
+                captureListenerList(param.thisObject, id);
             }
             if (sAdapter.weightOf(data) != 0 || !sAdapter.isKnownOfficialZero(data)) {
                 return;
@@ -297,7 +303,7 @@ final class LyricPatchEngine {
             if (info == null) {
                 return;
             }
-            publishLyricInfo(manager, info);
+            publishLyricInfo(manager, info, musicId);
             schedulePersist(document);
             LpLog.info("refresh after async fetch id=" + musicId);
         } catch (Throwable t) {
@@ -328,6 +334,10 @@ final class LyricPatchEngine {
      */
     private static void refreshReportedNotice(long musicId) {
         try {
+            LpLog.debug(ModuleSettings.load(), "report notice refresh id=" + musicId
+                    + " currentId=" + sCurrentId + " stateId=" + sLastStateId
+                    + " officialId=" + sLastOfficialDataId
+                    + " hasOfficial=" + (sLastOfficialData != null));
             if (sAdapter == null || musicId != sCurrentId || musicId != sLastStateId) {
                 return;
             }
@@ -356,14 +366,14 @@ final class LyricPatchEngine {
             if (info == null) {
                 return;
             }
-            publishLyricInfo(manager, info);
+            publishLyricInfo(manager, info, musicId);
             LpLog.info("report notice shown after report id=" + musicId);
         } catch (Throwable t) {
             LpLog.error("refreshReportedNotice", t);
         }
     }
 
-    private static void publishLyricInfo(Object manager, Object info) {
+    private static void publishLyricInfo(Object manager, Object info, long musicId) {
         try {
             Method i0 = sManagerClass.getMethod("I0", sLyricInfoClass);
             i0.invoke(manager, info);
@@ -371,12 +381,59 @@ final class LyricPatchEngine {
             LpLog.debug(ModuleSettings.load(), "refresh I0 failed " + t);
         }
         try {
+            reattachListenerList(manager, musicId);
             Method o0 = sManagerClass.getDeclaredMethod(
                     "o0", sLyricInfoClass, boolean.class);
             o0.setAccessible(true);
             o0.invoke(manager, info, true);
         } catch (Throwable t) {
             LpLog.debug(ModuleSettings.load(), "refresh o0 failed " + t);
+        }
+    }
+
+    /**
+     * LrcLoaderManager drops its listener list (f74319e) after the first
+     * onLrcLoaded delivery. A late notice update would then be silently
+     * ignored by o0(). Keep the list object captured from v0() and put it
+     * back before calling o0() again; o0() itself removes it afterwards.
+     */
+    private static void captureListenerList(Object manager, long musicId) {
+        try {
+            Field field = sManagerClass.getDeclaredField("f74319e");
+            field.setAccessible(true);
+            Object mapObject = field.get(manager);
+            if (mapObject instanceof Map) {
+                Object list = ((Map<?, ?>) mapObject).get(musicId);
+                if (list != null) {
+                    sLastListenerList = list;
+                    sLastListenerListId = musicId;
+                }
+            }
+        } catch (Throwable t) {
+            LpLog.debug(ModuleSettings.load(), "capture listener list failed " + t);
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void reattachListenerList(Object manager, long musicId) {
+        Object list = sLastListenerList;
+        if (list == null || sLastListenerListId != musicId) {
+            return;
+        }
+        try {
+            Field field = sManagerClass.getDeclaredField("f74319e");
+            field.setAccessible(true);
+            Object mapObject = field.get(manager);
+            if (!(mapObject instanceof Map)) {
+                return;
+            }
+            Map map = (Map) mapObject;
+            if (!map.containsKey(musicId)) {
+                map.put(musicId, list);
+                LpLog.debug(ModuleSettings.load(), "listeners reattached id=" + musicId);
+            }
+        } catch (Throwable t) {
+            LpLog.debug(ModuleSettings.load(), "reattach listener list failed " + t);
         }
     }
 

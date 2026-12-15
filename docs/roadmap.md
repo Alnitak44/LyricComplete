@@ -1,6 +1,6 @@
 # 路线图与待确认事项
 
-更新：2026-12-15 · 客户端 0.2.8
+更新：2026-12-15 · 客户端 0.2.9
 
 ## 已定的核心约束
 
@@ -12,6 +12,7 @@
 
 ## 已完成
 
+- 0.2.9：修复上报成功后的歌词提示不显示——LrcLoaderManager 首次 `onLrcLoaded` 后已移除 listener 列表，晚到的 `o0()` 被静默忽略；现在在 `v0()` 时捕获 `f74319e` 的 listener 列表，晚到通知前重新挂回再调用 `o0()`。管理后台新增删除：请求卡片可「删除请求」/「删除歌词」，手动 ID 可删除歌词（`POST /admin/api/delete`，target=`request`/`data`）。
 - 0.2.8：修复 0.2.7 真机实测全链路不可用。日志确认 `raw.githubusercontent.com` 被 `Connection reset`、`*.workers.dev` 被 DNS 污染到 Facebook IP；Worker 绑定自定义域 `lyriccomplete.nayo.indevs.in`，客户端社区源改为 Worker 自定义域 → jsDelivr → GitHub raw 回退，上报地址默认同域并自动迁移旧值；HTTP 超时放宽到 4s。另补入第一首社区歌词 `data/62/3391772362.lrc`。
 - 0.2.7：歌词内提示代替 Toast：补全成功第一行插入 `[00:00.00]Fixed by LyricComplete`；上报成功的无轴歌词第一行插入 `[00:00.00]已上报无轴音乐，等待社区补充`；原 00:00 行顺延 1ms。
 - 0.2.6：社区仓库改为只存普通 `.lrc` 文本（`data/<shard>/<id>.lrc`），删除 JSON Schema；客户端、Worker、管理后台、校验器同步改为解析/校验/写入 LRC。
@@ -68,4 +69,5 @@
 4. 社区稿的 `lrcVersion/yrcVersion` 取值是否影响网易云的「歌词版本」判断（当前用 1）。
 5. 多设备 / 多进程（`:nim_coexist_core` 已忽略）是否有其它歌词入口。
 6. 0.2.2 设置页的 prefs 权限修复是否真的生效（0.2.0 实测需手动 chmod 644）。
-7. 默认 Worker 自定义域 `lyriccomplete.nayo.indevs.in` 在手机网络是否可达（0.2.8 待真机复验）；若不可达，可换用户自有域名或其他回退源。
+7. 默认 Worker 自定义域 `lyriccomplete.nayo.indevs.in` 在手机网络已确认可达（0.2.8 真机验证通过）。
+8. 0.2.9 待真机复验：上报成功后的歌词内提示注入、管理后台删除功能。
