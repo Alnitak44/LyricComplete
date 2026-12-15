@@ -1,6 +1,6 @@
 # 路线图与待确认事项
 
-更新：2026-12-15 · 客户端 0.2.7
+更新：2026-12-15 · 客户端 0.2.8
 
 ## 已定的核心约束
 
@@ -12,6 +12,7 @@
 
 ## 已完成
 
+- 0.2.8：修复 0.2.7 真机实测全链路不可用。日志确认 `raw.githubusercontent.com` 被 `Connection reset`、`*.workers.dev` 被 DNS 污染到 Facebook IP；Worker 绑定自定义域 `lyriccomplete.nayo.indevs.in`，客户端社区源改为 Worker 自定义域 → jsDelivr → GitHub raw 回退，上报地址默认同域并自动迁移旧值；HTTP 超时放宽到 4s。另补入第一首社区歌词 `data/62/3391772362.lrc`。
 - 0.2.7：歌词内提示代替 Toast：补全成功第一行插入 `[00:00.00]Fixed by LyricComplete`；上报成功的无轴歌词第一行插入 `[00:00.00]已上报无轴音乐，等待社区补充`；原 00:00 行顺延 1ms。
 - 0.2.6：社区仓库改为只存普通 `.lrc` 文本（`data/<shard>/<id>.lrc`），删除 JSON Schema；客户端、Worker、管理后台、校验器同步改为解析/校验/写入 LRC。
 - 0.2.0：真机主链路验证通过。3391772362（官方权重 0）→ 本地社区稿 → `LrcCache` 写盘 → 网易云歌词页滚动并高亮。
@@ -48,7 +49,7 @@
 ### 0.5 数据量与可用性
 
 - GitHub 仓库单文件 2 MB 上限足够（单首歌词通常 5–100 KB），全仓库建议控制在 1 GB 内。
-- 若 raw.githubusercontent.com 访问慢：部署 `worker/` 代理（`/lyrics/<id>.lrc`）。
+- 已部署 Worker 并绑定自定义域 `lyriccomplete.nayo.indevs.in` 作为默认源；`raw.githubusercontent.com` 仅作末级回退。
 - 若上报量过大：Cloudflare Rate Limiting 或 Worker 内加 token（`REPORT_TOKEN`）。
 - 可选索引文件 / manifest 以减少 404（目前不必要）。
 
@@ -66,4 +67,4 @@
 4. 社区稿的 `lrcVersion/yrcVersion` 取值是否影响网易云的「歌词版本」判断（当前用 1）。
 5. 多设备 / 多进程（`:nim_coexist_core` 已忽略）是否有其它歌词入口。
 6. 0.2.2 设置页的 prefs 权限修复是否真的生效（0.2.0 实测需手动 chmod 644）。
-7. 默认 GitHub raw 源在当前网络环境是否可达；不可达时需要用户改填 Worker 地址。
+7. 默认 Worker 自定义域 `lyriccomplete.nayo.indevs.in` 在手机网络是否可达（0.2.8 待真机复验）；若不可达，可换用户自有域名或其他回退源。

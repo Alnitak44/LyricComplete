@@ -175,7 +175,7 @@ public final class SettingsActivity extends Activity {
         content.addView(sectionLabel("社区歌词"));
         content.addView(space(8));
         content.addView(text(
-                "社区歌词固定来自 GitHub 上的 LyricComplete 仓库，无需设置：",
+                "社区歌词固定来自 GitHub 上的 LyricComplete 仓库（经 Worker 自定义域读取），无需设置：",
                 13, TEXT_SOFT, Typeface.NORMAL, 0.015f));
         content.addView(space(5));
 
@@ -209,12 +209,13 @@ public final class SettingsActivity extends Activity {
         reportUrlEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         reportUrlEdit.setTextColor(TEXT);
         reportUrlEdit.setHintTextColor(TEXT_FAINT);
-        reportUrlEdit.setHint("https://lyriccomplete.example.workers.dev/report");
+        reportUrlEdit.setHint(SettingsKeys.DEFAULT_REPORT_URL);
         reportUrlEdit.setSingleLine(true);
         reportUrlEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         reportUrlEdit.setBackground(rounded(FIELD, 12, PANEL_STROKE, 1));
         reportUrlEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
-        reportUrlEdit.setText(prefs.getString(SettingsKeys.KEY_REPORT_URL, SettingsKeys.DEFAULT_REPORT_URL));
+        reportUrlEdit.setText(SettingsKeys.migrateLegacyReportUrl(
+                prefs.getString(SettingsKeys.KEY_REPORT_URL, SettingsKeys.DEFAULT_REPORT_URL)));
         reportUrlContainer.addView(reportUrlEdit, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -587,7 +588,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "0.2.7";
+        return "0.2.8";
     }
 
     private void configureWindow() {

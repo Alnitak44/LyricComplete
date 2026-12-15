@@ -26,8 +26,9 @@ import dev.lyricpatch.probe.core.LyricsDocument;
 
 /**
  * Resolves community lyrics by music id. The local community directory is
- * checked first, then the optional HTTP(S) source URL. A small in-memory cache
- * avoids querying the same id again while the host process lives.
+ * checked first, then the fixed source list (Worker custom domain, CDN,
+ * GitHub raw). A small in-memory cache avoids querying the same id again
+ * while the host process lives.
  */
 final class CommunityRepository {
     interface Listener {
@@ -36,8 +37,8 @@ final class CommunityRepository {
 
     private static final CommunityRepository INSTANCE = new CommunityRepository();
     private static final long FAILURE_TTL_MS = 30_000L;
-    private static final int HTTP_CONNECT_TIMEOUT_MS = 1500;
-    private static final int HTTP_READ_TIMEOUT_MS = 2500;
+    private static final int HTTP_CONNECT_TIMEOUT_MS = 4000;
+    private static final int HTTP_READ_TIMEOUT_MS = 4000;
 
     private final ConcurrentHashMap<Long, LyricsDocument> cache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, FutureTask<LyricsDocument>> inflight =
@@ -79,13 +80,6 @@ final class CommunityRepository {
             return;
         }
         if (recentlyFailed(musicId)) {
-            return;
-        }
-        File local = localCommunityFile(musicId);
-        if ((local == null || !local.isFile()) && settings.sourceUrl.isEmpty()) {
-            if (settings.autoReport) {
-                ReportClient.get().report(musicId, settings);
-            }
             return;
         }
         start(musicId, settings);
@@ -158,13 +152,9 @@ final class CommunityRepository {
             LyricsDocument document = readLocal(musicId, settings);
             boolean definitiveMiss = false;
             if (document == null) {
-                if (!settings.sourceUrl.isEmpty()) {
-                    HttpResult http = readHttp(musicId, settings.sourceUrl, settings);
-                    document = http.document;
-                    definitiveMiss = http.definitiveMiss;
-                } else {
-                    definitiveMiss = true;
-                }
+                HttpResult http = readHttp(musicId, settings);
+                document = http.document;
+                definitiveMiss = http.definitiveMiss;
             }
             if (document != null) {
                 document = LyricsCodec.withFixedNotice(document);
@@ -237,7 +227,20 @@ final class CommunityRepository {
         }
     }
 
-    private HttpResult readHttp(long musicId, String sourceUrl, ModuleSettings settings) {
+    private HttpResult readHttp(long musicId, ModuleSettings settings) {
+        for (String template : SettingsKeys.SOURCE_URLS) {
+            if (template == null || template.trim().isEmpty()) {
+                continue;
+            }
+            HttpResult result = readHttpOne(musicId, template.trim(), settings);
+            if (result.document != null || result.definitiveMiss) {
+                return result;
+            }
+        }
+        return HttpResult.miss(false);
+    }
+
+    private HttpResult readHttpOne(long musicId, String sourceUrl, ModuleSettings settings) {
         HttpURLConnection connection = null;
         try {
             String template = sourceUrl.trim();
@@ -261,11 +264,11 @@ final class CommunityRepository {
             connection.setRequestProperty("User-Agent", "LyricPatch/" + ModuleSettings.VERSION_NAME);
             int code = connection.getResponseCode();
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                LpLog.debug(settings, "community http miss id=" + musicId + " code=404");
+                LpLog.debug(settings, "community http miss id=" + musicId + " code=404 url=" + value);
                 return HttpResult.miss(true);
             }
             if (code != HttpURLConnection.HTTP_OK) {
-                LpLog.debug(settings, "community http miss id=" + musicId + " code=" + code);
+                LpLog.debug(settings, "community http miss id=" + musicId + " code=" + code + " url=" + value);
                 return HttpResult.miss(false);
             }
             String text = readLimited(connection.getInputStream(), LyricsCodec.MAX_INPUT_CHARS);
@@ -273,16 +276,17 @@ final class CommunityRepository {
                 LyricsDocument document = LyricsCodec.parseCommunity(musicId, text);
                 LpLog.info("community http hit id=" + musicId
                         + " weight=" + document.getWeight()
-                        + " lines=" + document.getLineCount());
+                        + " lines=" + document.getLineCount()
+                        + " url=" + value);
                 return HttpResult.hit(document);
             } catch (Throwable parseError) {
                 // The server answered with a payload that is not usable. That
                 // is a definitive community miss, not a transport failure.
-                LpLog.debug(settings, "community http invalid id=" + musicId + " " + parseError);
+                LpLog.debug(settings, "community http invalid id=" + musicId + " url=" + value + " " + parseError);
                 return HttpResult.miss(true);
             }
         } catch (Throwable t) {
-            LpLog.debug(settings, "community http failed id=" + musicId + " " + t);
+            LpLog.debug(settings, "community http failed id=" + musicId + " url=" + sourceUrl + " " + t);
             return HttpResult.miss(false);
         } finally {
             if (connection != null) {

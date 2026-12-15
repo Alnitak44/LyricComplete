@@ -17,18 +17,39 @@ public final class SettingsKeys {
     public static final String KEY_REPORT_URL = "report_url";
 
     /**
-     * Default community lyrics source: this repository's data/ directory,
-     * sharded by the last two digits of the music id.
+     * Primary Worker host. The old *.workers.dev hostname is DNS-poisoned on
+     * some mobile networks, so the same Worker is also bound to this custom
+     * domain (see worker/wrangler.toml).
      */
-    public static final String DEFAULT_SOURCE_URL =
-            "https://raw.githubusercontent.com/Alnitak44/LyricComplete/main/data/{shard}/{id}.lrc";
+    public static final String WORKER_HOST = "https://lyriccomplete.nayo.indevs.in";
+    public static final String LEGACY_WORKER_HOST = "https://lyriccomplete.naayo.workers.dev";
 
     /**
-     * Default auto-report endpoint: the LyricComplete Worker deployed on
-     * Cloudflare Workers. Only used when the "auto report" switch is on.
+     * Community lyric sources, tried in order. The Worker proxies GitHub
+     * (and is reachable where raw.githubusercontent.com is reset); the CDN
+     * and raw URLs are fallbacks.
      */
-    public static final String DEFAULT_REPORT_URL =
-            "https://lyriccomplete.naayo.workers.dev/report";
+    public static final String[] SOURCE_URLS = {
+            WORKER_HOST + "/lyrics/{id}.lrc",
+            "https://cdn.jsdelivr.net/gh/Alnitak44/LyricComplete@main/data/{shard}/{id}.lrc",
+            "https://raw.githubusercontent.com/Alnitak44/LyricComplete/main/data/{shard}/{id}.lrc"
+    };
+
+    public static final String DEFAULT_SOURCE_URL = SOURCE_URLS[0];
+
+    public static final String DEFAULT_REPORT_URL = WORKER_HOST + "/report";
+
+    /** Rewrites a saved workers.dev report URL to the custom-domain host. */
+    public static String migrateLegacyReportUrl(String value) {
+        if (value == null) {
+            return DEFAULT_REPORT_URL;
+        }
+        String trimmed = value.trim();
+        if (trimmed.startsWith(LEGACY_WORKER_HOST)) {
+            return WORKER_HOST + trimmed.substring(LEGACY_WORKER_HOST.length());
+        }
+        return trimmed;
+    }
 
     private SettingsKeys() {
     }
