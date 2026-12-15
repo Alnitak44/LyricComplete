@@ -18,10 +18,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Optional "auto report": tells the community endpoint that a song has no
- * usable official lyrics and no community document yet. Only the numeric music
- * id and client version are sent. Enabled only when the user turns it on and
- * configures a report URL.
+ * Optional "auto report": tells the configured Worker domain that a song has
+ * no usable official lyrics and no community document yet. Only the numeric
+ * music id and client version are sent. Enabled only when the user turns it on.
  */
 final class ReportClient {
     interface Listener {

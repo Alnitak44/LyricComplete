@@ -62,15 +62,12 @@ public final class SettingsActivity extends Activity {
     private ToggleSwitch debugSwitch;
     private ToggleSwitch reportSwitch;
     private ToggleSwitch toastSwitch;
-    private EditText reportUrlEdit;
-    private LinearLayout reportUrlContainer;
+    private EditText workerDomainEdit;
     private TextView masterState;
     private TextView dirtyHint;
     private ImageView advancedArrow;
     private LinearLayout advancedBody;
-    private ValueAnimator reportUrlAnimator;
     private ValueAnimator advancedAnimator;
-    private boolean reportUrlExpanded;
     private boolean advancedExpanded;
 
     @Override
@@ -120,7 +117,7 @@ public final class SettingsActivity extends Activity {
 
         content.addView(sectionLabel("高级"));
         content.addView(space(8));
-        content.addView(buildAdvancedCard());
+        content.addView(buildAdvancedCard(prefs));
         content.addView(space(26));
 
         dirtyHint = text("有未保存的修改", 12, ACCENT_TEXT, Typeface.NORMAL, 0f);
@@ -259,46 +256,15 @@ public final class SettingsActivity extends Activity {
                 debugSwitch, true);
 
         reportSwitch = new ToggleSwitch(this);
-        reportSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false));
+        reportSwitch.setChecked(SettingsKeys.migrateAutoReport(
+                prefs.getString(SettingsKeys.KEY_WORKER_DOMAIN, null),
+                prefs.getString(SettingsKeys.KEY_REPORT_URL, null),
+                prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false)));
         addToggleRow(card, R.drawable.ic_report,
                 "自动上报缺失歌词",
                 "社区也没有时上报音乐 ID，等待社区补全",
                 reportSwitch, true);
-
-        reportUrlContainer = new LinearLayout(this);
-        reportUrlContainer.setOrientation(LinearLayout.VERTICAL);
-        reportUrlContainer.setPadding(dp(16), 0, dp(16), dp(14));
-        reportUrlContainer.addView(text("上报地址", 12, TEXT_2, Typeface.NORMAL, 0f));
-        reportUrlContainer.addView(space(6));
-
-        reportUrlEdit = new EditText(this);
-        reportUrlEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        reportUrlEdit.setTextColor(TEXT);
-        reportUrlEdit.setHintTextColor(TEXT_3);
-        reportUrlEdit.setHint(SettingsKeys.DEFAULT_REPORT_URL);
-        reportUrlEdit.setSingleLine(true);
-        reportUrlEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        reportUrlEdit.setTypeface(Typeface.MONOSPACE);
-        reportUrlEdit.setBackground(rounded(SURFACE_2, 12, LINE, 1));
-        reportUrlEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
-        reportUrlEdit.setText(SettingsKeys.migrateLegacyReportUrl(
-                prefs.getString(SettingsKeys.KEY_REPORT_URL, SettingsKeys.DEFAULT_REPORT_URL)));
-        reportUrlEdit.addTextChangedListener(new SimpleWatcher(this::markDirty));
-        reportUrlContainer.addView(reportUrlEdit, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        reportUrlContainer.addView(space(6));
-        reportUrlContainer.addView(text(
-                "只发送音乐 ID 和客户端版本，不含账号与播放记录；留空则不上报。",
-                12, TEXT_3, Typeface.NORMAL, 0f));
-        reportUrlExpanded = reportSwitch.isChecked();
-        reportUrlContainer.setVisibility(reportUrlExpanded ? View.VISIBLE : View.GONE);
-        reportSwitch.setOnCheckedChangeListener((button, isChecked) -> {
-            animateSection(reportUrlContainer, isChecked, true);
-            markDirty();
-        });
-        card.addView(reportUrlContainer, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        reportSwitch.setOnCheckedChangeListener((button, isChecked) -> markDirty());
 
         toastSwitch = new ToggleSwitch(this);
         toastSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_TOAST_FEEDBACK, true));
@@ -319,7 +285,7 @@ public final class SettingsActivity extends Activity {
         return card;
     }
 
-    private LinearLayout buildAdvancedCard() {
+    private LinearLayout buildAdvancedCard(SharedPreferences prefs) {
         LinearLayout card = card();
 
         LinearLayout head = new LinearLayout(this);
@@ -332,9 +298,9 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
-        labels.addView(text("数据来源与目录", 15, TEXT, Typeface.NORMAL, 0f));
+        labels.addView(text("服务与目录", 15, TEXT, Typeface.NORMAL, 0f));
         labels.addView(space(2));
-        labels.addView(text("社区源地址、本地优先目录", 12.5f, TEXT_3, Typeface.NORMAL, 0f));
+        labels.addView(text("服务域名、固定路径与本地目录", 12.5f, TEXT_3, Typeface.NORMAL, 0f));
         LinearLayout.LayoutParams labelsLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         labelsLp.leftMargin = dp(14);
@@ -350,10 +316,42 @@ public final class SettingsActivity extends Activity {
         advancedBody = new LinearLayout(this);
         advancedBody.setOrientation(LinearLayout.VERTICAL);
         advancedBody.setPadding(dp(16), 0, dp(16), dp(16));
-        advancedBody.addView(text("社区源（固定）", 12, TEXT_2, Typeface.NORMAL, 0f));
+
+        advancedBody.addView(text("服务域名", 12, TEXT_2, Typeface.NORMAL, 0f));
         advancedBody.addView(space(6));
-        advancedBody.addView(codeBlock(SettingsKeys.DEFAULT_SOURCE_URL));
+
+        String currentBase = SettingsKeys.migrateWorkerBase(
+                prefs.getString(SettingsKeys.KEY_WORKER_DOMAIN, null),
+                prefs.getString(SettingsKeys.KEY_REPORT_URL, null));
+        workerDomainEdit = new EditText(this);
+        workerDomainEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        workerDomainEdit.setTextColor(TEXT);
+        workerDomainEdit.setHintTextColor(TEXT_3);
+        workerDomainEdit.setHint(SettingsKeys.DEFAULT_WORKER_HOST);
+        workerDomainEdit.setSingleLine(true);
+        workerDomainEdit.setInputType(
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        workerDomainEdit.setTypeface(Typeface.MONOSPACE);
+        workerDomainEdit.setBackground(rounded(SURFACE_2, 12, LINE, 1));
+        workerDomainEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
+        workerDomainEdit.setText(SettingsKeys.displayWorkerDomain(currentBase));
+        workerDomainEdit.addTextChangedListener(new SimpleWatcher(this::markDirty));
+        advancedBody.addView(workerDomainEdit, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        advancedBody.addView(space(6));
+        advancedBody.addView(text(
+                "只填域名即可。歌词与上报共用该域名，接口路径由模块固定。",
+                12, TEXT_3, Typeface.NORMAL, 0f));
         advancedBody.addView(space(10));
+
+        advancedBody.addView(text("固定路径", 12, TEXT_2, Typeface.NORMAL, 0f));
+        advancedBody.addView(space(6));
+        advancedBody.addView(codeBlock(
+                "https://<服务域名>/lyrics/<音乐ID>.lrc\n"
+                        + "https://<服务域名>/report"));
+        advancedBody.addView(space(10));
+
         advancedBody.addView(text("本地优先目录（存在即命中）", 12, TEXT_2, Typeface.NORMAL, 0f));
         advancedBody.addView(space(6));
         advancedBody.addView(codeBlock("/storage/emulated/0/Android/data/com.netease.cloudmusic/files/"
@@ -586,39 +584,38 @@ public final class SettingsActivity extends Activity {
     }
 
     private void saveSettings() {
+        String enteredDomain = workerDomainEdit.getText().toString().trim();
+        String workerBase = SettingsKeys.normalizeWorkerBase(enteredDomain);
+        boolean invalidDomain = workerBase == null;
+        if (invalidDomain) {
+            workerBase = SettingsKeys.DEFAULT_WORKER_BASE_URL;
+        }
+
         SharedPreferences.Editor editor = getSharedPreferences(SettingsKeys.PREFS_NAME, Context.MODE_PRIVATE).edit();
         editor.putBoolean(SettingsKeys.KEY_ENABLED, enabledSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_WRITE_LYRICON, lyriconSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_DEBUG_LOG, debugSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_AUTO_REPORT, reportSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_TOAST_FEEDBACK, toastSwitch.isChecked());
-        editor.putString(SettingsKeys.KEY_REPORT_URL, reportUrlEdit.getText().toString().trim());
+        editor.putString(SettingsKeys.KEY_WORKER_DOMAIN, workerBase);
+        editor.remove(SettingsKeys.KEY_REPORT_URL);
         editor.commit();
+        workerDomainEdit.setText(SettingsKeys.displayWorkerDomain(workerBase));
         makePrefsWorldReadable();
         dirtyHint.setVisibility(View.GONE);
-        Toast.makeText(this, "已保存，重新打开网易云后生效", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this,
+                invalidDomain ? "域名格式无效，已恢复默认并保存" : "已保存，重新打开网易云后生效",
+                Toast.LENGTH_SHORT).show();
     }
 
-    /** Height + fade animation for a collapsible block (report URL, advanced panel). */
+    /** Height + fade animation for the collapsible advanced panel. */
     private void animateSection(final LinearLayout container, boolean expand, boolean animate) {
         if (container == null) {
             return;
         }
-        final boolean isReport = container == reportUrlContainer;
-        if (isReport) {
-            if (reportUrlExpanded == expand) {
-                return;
-            }
-            reportUrlExpanded = expand;
-        }
-
-        ValueAnimator running = isReport ? reportUrlAnimator : advancedAnimator;
-        if (running != null) {
-            if (isReport) {
-                reportUrlAnimator = null;
-            } else {
-                advancedAnimator = null;
-            }
+        if (advancedAnimator != null) {
+            ValueAnimator running = advancedAnimator;
+            advancedAnimator = null;
             running.cancel();
         }
 
@@ -656,11 +653,7 @@ public final class SettingsActivity extends Activity {
         }
 
         final ValueAnimator animator = ValueAnimator.ofInt(startHeight, targetHeight);
-        if (isReport) {
-            reportUrlAnimator = animator;
-        } else {
-            advancedAnimator = animator;
-        }
+        advancedAnimator = animator;
         animator.setDuration(240L);
         animator.setInterpolator(new DecelerateInterpolator());
         animator.addUpdateListener(animation -> {
@@ -674,14 +667,10 @@ public final class SettingsActivity extends Activity {
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if ((isReport ? reportUrlAnimator : advancedAnimator) != animation) {
+                if (advancedAnimator != animation) {
                     return;
                 }
-                if (isReport) {
-                    reportUrlAnimator = null;
-                } else {
-                    advancedAnimator = null;
-                }
+                advancedAnimator = null;
                 params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
                 container.setAlpha(1f);
                 container.setVisibility(expand ? View.VISIBLE : View.GONE);
@@ -776,7 +765,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "0.2.16";
+        return "0.2.17";
     }
 
     private void configureWindow() {

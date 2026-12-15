@@ -1,6 +1,6 @@
 # 路线图与待确认事项
 
-更新：2026-12-16 · 客户端 0.2.16
+更新：2026-12-16 · 客户端 0.2.17
 
 ## 已定的核心约束
 
@@ -12,6 +12,7 @@
 
 ## 已完成
 
+- 0.2.17：统一 Worker 域名配置。客户端移除 jsDelivr / GitHub raw 回退，只保留一个服务域名输入框，固定使用 `/lyrics/<id>.lrc` 和 `/report`；默认域名迁至 `https://lyriccomplete.ruzmarin.xyz`，旧 `indevs.in` 与 `workers.dev` 值自动迁移。Worker 关闭 `workers.dev` 并绑定新自定义域。
 - 0.2.16：监听器缓存改为弱引用并清理失效项/旧歌曲，避免长时间使用保留旧歌词页；合并已有监听列表后再重挂，避免覆盖宿主新注册的监听器；本地权重检查按宿主顺序读取 `LrcDownload` 后再回退 `LrcCache`；`Lyric_Error` 等未确定类型即使带 `lyricValid=false` 也不再被误判为官方无歌词。已真机复验：歌词页先打开、社区稿晚到时仍能实时切换并滚动。
 - 0.2.15：修复不重启网易云时歌词页仍停留在无轴结果。`F0()` 注册时捕获当前监听器，晚到刷新重建通知列表，避免宿主首次通知后移除 Map/`WeakReference` 失效；新增 `B0()` 写盘前防御，社区稿已命中时阻止官方无轴结果再次写入；`S()` 空响应不再被当作官方权重 0 触发新查询或上报；失败 Toast 延后到实际写盘成功后；本地缓存将 `Lyric_Error`/`Lyric_Local_Miss`/`Lyric_Loading` 视为未确定（-1）。已真机验证网易云内歌词滚动且缓存保持社区稿。
 - 0.2.14：修复异步补全后网易云官方无轴结果再次覆盖 `LrcCache`，以及歌词页监听器刷新失败。`S()` 若返回无轴结果而输入已有滚动歌词则保留输入；若输入为无轴则替换为社区稿（包括官方返回空结果的竞态）；监听器 Map 改为按运行时字段类型/内容探测，不再写死混淆名 `f74319e`，补全或上报晚到时可正确重挂并通知网易云歌词页。
@@ -36,7 +37,7 @@
 
 ### 0.2.x 收尾（需要手机接回）
 
-- 0.2.2 真机验证：设置页新增项、prefs 权限修复、默认 GitHub 源、自动上报（需先部署 Worker 才能收到）。
+- 0.2.2 真机验证：设置页新增项、prefs 权限修复、统一 Worker 服务域名、自动上报（需先部署 Worker 才能收到）。
 - 验证网络 404 被判为确定性未命中才会触发上报；超时 / 5xx 不上报。
 - 观察写入后网易云后续请求是否覆盖缓存、重启后是否仍生效。
 - 验证 `write_lyricon` 打开后 `LyriconDownload/<id>` 生成并被词幕读取。
@@ -47,7 +48,7 @@
 - 处理异步晚到：`refreshIfCurrent` 的 `o0` 在 listener 已清空时是 no-op，需确认是否要强制重新走一次加载。
 - 明确逐字（yrc）在 `v0` 的启用条件（`e$d.f74334h`）；社区稿只提供权重 1 的普通滚动。
 - 设置项：手动刷新、单曲停用、日志导出。
-- 客户端解析 GitHub raw 失败时的重试策略（当前失败 TTL 30 秒）。
+- 客户端请求 Worker 失败时的重试策略（当前失败 TTL 30 秒）。
 
 ### 0.4 社区运营
 
@@ -59,13 +60,12 @@
 ### 0.5 数据量与可用性
 
 - GitHub 仓库单文件 2 MB 上限足够（单首歌词通常 5–100 KB），全仓库建议控制在 1 GB 内。
-- 已部署 Worker 并绑定自定义域 `lyriccomplete.nayo.indevs.in` 作为默认源；`raw.githubusercontent.com` 仅作末级回退。
-- 上报量过大：Worker 内置防滥用已上线（见「已完成」）；仍不够时可在 Cloudflare 控制台加 WAF Rate Limiting 或启用 `REPORT_TOKEN`。
+- 已部署 Worker 并绑定自定义域 `lyriccomplete.ruzmarin.xyz`；客户端只走该 Worker 域名，不再回退到第三方 CDN 或 GitHub raw。
+- 上报量过大：Worker 内置防滥用已上线（见「已完成」）；仍不够时可在 Cloudflare 控制台加 WAF Rate Limiting，或收紧 Durable Object 的限流预算。
 - 可选索引文件 / manifest 以减少 404（目前不必要）。
 
 ### 1.0 发布
 
-- **正式发行前必须更换临时 Worker 自定义域 `lyriccomplete.nayo.indevs.in`**（借用 `nayo.indevs.in` 子域，用户反馈剩余日期不多）：换用正式域名，并同步改 `SettingsKeys.WORKER_HOST`、`worker/wrangler.toml` 的 routes 与 README。
 - 正式包名（不再用 `dev.lyricpatch.probe`），固定 release keystore 与签名校验。
 - 版本更新检查（只提示，不自动安装）。
 - 文档站：安装、作用域、设置、常见问题、数据规范。
@@ -78,6 +78,6 @@
 4. 社区稿的 `lrcVersion/yrcVersion` 取值是否影响网易云的「歌词版本」判断（当前用 1）。
 5. 多设备 / 多进程（`:nim_coexist_core` 已忽略）是否有其它歌词入口。
 6. 0.2.2 设置页的 prefs 权限修复是否真的生效（0.2.0 实测需手动 chmod 644）。
-7. 默认 Worker 自定义域 `lyriccomplete.nayo.indevs.in` 在手机网络已确认可达（0.2.8 真机验证通过）。
+7. 新默认 Worker 自定义域 `lyriccomplete.ruzmarin.xyz` 已部署并验证 `/health`、`/lyrics`、`/admin` 可达；旧 `indevs.in` 与 `workers.dev` 已下线。
 8. 0.2.9 待真机复验：上报成功后的歌词内提示注入、管理后台删除功能。
 9. 0.2.10 待真机复验：新版设置页（自绘开关、折叠动画、图标资源、整体版式）在真机上的显示与交互；当前只做了编译验证和设计稿截图。

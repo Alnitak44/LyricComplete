@@ -1,5 +1,8 @@
 package dev.lyricpatch.probe;
 
+import java.net.URI;
+import java.util.Locale;
+
 /**
  * SharedPreference keys shared by the settings activity and the Xposed module.
  *
@@ -14,41 +17,204 @@ public final class SettingsKeys {
     public static final String KEY_DEBUG_LOG = "debug_log";
     public static final String KEY_TOAST_FEEDBACK = "toast_feedback";
     public static final String KEY_AUTO_REPORT = "auto_report";
+    public static final String KEY_WORKER_DOMAIN = "worker_domain";
+
+    /** Retained only to migrate installations upgraded from 0.2.16 or older. */
+    @Deprecated
     public static final String KEY_REPORT_URL = "report_url";
 
-    /**
-     * Primary Worker host. The old *.workers.dev hostname is DNS-poisoned on
-     * some mobile networks, so the same Worker is also bound to this custom
-     * domain (see worker/wrangler.toml).
-     */
-    public static final String WORKER_HOST = "https://lyriccomplete.nayo.indevs.in";
-    public static final String LEGACY_WORKER_HOST = "https://lyriccomplete.naayo.workers.dev";
+    public static final String DEFAULT_WORKER_HOST = "lyriccomplete.ruzmarin.xyz";
+    public static final String DEFAULT_WORKER_BASE_URL = "https://" + DEFAULT_WORKER_HOST;
+    public static final String DEFAULT_SOURCE_URL =
+            DEFAULT_WORKER_BASE_URL + "/lyrics/{id}.lrc";
+    public static final String DEFAULT_REPORT_URL = DEFAULT_WORKER_BASE_URL + "/report";
 
     /**
-     * Community lyric sources, tried in order. The Worker proxies GitHub
-     * (and is reachable where raw.githubusercontent.com is reset); the CDN
-     * and raw URLs are fallbacks.
+     * Accepts a bare domain or a full http(s) URL and reduces it to an origin.
+     * Query strings, fragments and paths are discarded so clients always use
+     * the fixed Worker endpoints. Returns null for an invalid value.
      */
-    public static final String[] SOURCE_URLS = {
-            WORKER_HOST + "/lyrics/{id}.lrc",
-            "https://cdn.jsdelivr.net/gh/Alnitak44/LyricComplete@main/data/{shard}/{id}.lrc",
-            "https://raw.githubusercontent.com/Alnitak44/LyricComplete/main/data/{shard}/{id}.lrc"
-    };
-
-    public static final String DEFAULT_SOURCE_URL = SOURCE_URLS[0];
-
-    public static final String DEFAULT_REPORT_URL = WORKER_HOST + "/report";
-
-    /** Rewrites a saved workers.dev report URL to the custom-domain host. */
-    public static String migrateLegacyReportUrl(String value) {
-        if (value == null) {
-            return DEFAULT_REPORT_URL;
+    public static String normalizeWorkerBase(String value) {
+        String raw = value == null ? "" : value.trim();
+        if (raw.isEmpty()) {
+            return DEFAULT_WORKER_BASE_URL;
         }
-        String trimmed = value.trim();
-        if (trimmed.startsWith(LEGACY_WORKER_HOST)) {
-            return WORKER_HOST + trimmed.substring(LEGACY_WORKER_HOST.length());
+        URI uri = parseHttpUri(raw);
+        String host = normalizedHost(uri);
+        if (uri == null || host == null) {
+            return null;
         }
-        return trimmed;
+        return buildBase(uri, host);
+    }
+
+    public static String normalizeWorkerBaseOrDefault(String value) {
+        String normalized = normalizeWorkerBase(value);
+        return normalized == null ? DEFAULT_WORKER_BASE_URL : normalized;
+    }
+
+    /**
+     * Moves old report URLs to the unified service domain. A custom legacy host
+     * is kept only when it already used the standard /report endpoint. Retired
+     * hosts, nonstandard endpoints and malformed values fall back to the
+     * built-in Worker so lyric fetching never targets an unrelated service.
+     */
+    public static String migrateWorkerBase(String savedDomain, String legacyReportUrl) {
+        String saved = savedDomain == null ? "" : savedDomain.trim();
+        if (!saved.isEmpty()) {
+            URI uri = parseHttpUri(saved);
+            String host = normalizedHost(uri);
+            if (uri == null || host == null || isRetiredHost(host)) {
+                return DEFAULT_WORKER_BASE_URL;
+            }
+            return buildBase(uri, host);
+        }
+        String legacy = legacyReportUrl == null ? "" : legacyReportUrl.trim();
+        if (legacy.isEmpty()) {
+            return DEFAULT_WORKER_BASE_URL;
+        }
+        URI uri = parseHttpUri(legacy);
+        String host = normalizedHost(uri);
+        if (uri == null || host == null || isRetiredHost(host)) {
+            return DEFAULT_WORKER_BASE_URL;
+        }
+        if (!isStandardLegacyReportEndpoint(uri)) {
+            return DEFAULT_WORKER_BASE_URL;
+        }
+        return buildBase(uri, host);
+    }
+
+    /**
+     * Keeps the user's auto-report choice through migration, except when the
+     * legacy endpoint cannot be represented by the fixed /report path (for
+     * example an explicit empty value, a custom path, or a query token).
+     */
+    public static boolean migrateAutoReport(String savedDomain, String legacyReportUrl,
+                                            boolean autoReport) {
+        if (!autoReport) {
+            return false;
+        }
+        String saved = savedDomain == null ? "" : savedDomain.trim();
+        if (!saved.isEmpty()) {
+            return normalizeWorkerBase(saved) != null;
+        }
+        if (legacyReportUrl == null) {
+            return true;
+        }
+        String legacy = legacyReportUrl.trim();
+        if (legacy.isEmpty()) {
+            return false;
+        }
+        URI uri = parseHttpUri(legacy);
+        return normalizedHost(uri) != null && isStandardLegacyReportEndpoint(uri);
+    }
+
+    public static String displayWorkerDomain(String baseUrl) {
+        String base = normalizeWorkerBaseOrDefault(baseUrl);
+        String prefix = "https://";
+        return base.startsWith(prefix) ? base.substring(prefix.length()) : base;
+    }
+
+    public static String lyricsUrl(String baseUrl, long musicId) {
+        return normalizeWorkerBaseOrDefault(baseUrl) + "/lyrics/" + musicId + ".lrc";
+    }
+
+    public static String reportUrl(String baseUrl) {
+        return normalizeWorkerBaseOrDefault(baseUrl) + "/report";
+    }
+
+    private static URI parseHttpUri(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (Character.isWhitespace(c) || Character.isISOControl(c)) {
+                return null;
+            }
+        }
+        String normalized = raw;
+        String lower = normalized.toLowerCase(Locale.ROOT);
+        if (lower.contains("://")) {
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+                return null;
+            }
+        } else if (normalized.startsWith("//")) {
+            normalized = "https:" + normalized;
+        } else {
+            if (lower.startsWith("http:") || lower.startsWith("https:")) {
+                return null;
+            }
+            normalized = "https://" + normalized;
+        }
+        try {
+            URI uri = new URI(normalized);
+            String scheme = uri.getScheme();
+            if (scheme == null || uri.isOpaque() || uri.getRawUserInfo() != null) {
+                return null;
+            }
+            scheme = scheme.toLowerCase(Locale.ROOT);
+            if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                return null;
+            }
+            int port = uri.getPort();
+            if (port == 0 || port > 65535) {
+                return null;
+            }
+            return uri;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String normalizedHost(URI uri) {
+        if (uri == null) {
+            return null;
+        }
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) {
+            return null;
+        }
+        host = host.toLowerCase(Locale.ROOT);
+        if (host.endsWith(".")) {
+            host = host.substring(0, host.length() - 1);
+        }
+        if (host.startsWith("[")) {
+            return host.endsWith("]") && host.length() > 2
+                    && host.substring(1, host.length() - 1).matches("[0-9a-f:.]+")
+                    ? host : null;
+        }
+        if (host.length() > 253) {
+            return null;
+        }
+        String[] labels = host.split("\\.", -1);
+        for (String label : labels) {
+            if (label.isEmpty() || label.length() > 63
+                    || label.startsWith("-") || label.endsWith("-")
+                    || !label.matches("[a-z0-9-]+")) {
+                return null;
+            }
+        }
+        return host;
+    }
+
+    private static String buildBase(URI uri, String host) {
+        String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+        int port = uri.getPort();
+        boolean defaultPort = port < 0
+                || ("https".equals(scheme) && port == 443)
+                || ("http".equals(scheme) && port == 80);
+        return scheme + "://" + host + (defaultPort ? "" : ":" + port);
+    }
+
+    private static boolean isRetiredHost(String host) {
+        return "lyriccomplete.nayo.indevs.in".equals(host)
+                || "lyriccomplete.naayo.workers.dev".equals(host);
+    }
+
+    private static boolean isStandardLegacyReportEndpoint(URI uri) {
+        return "/report".equals(uri.getRawPath())
+                && uri.getRawQuery() == null
+                && uri.getRawFragment() == null;
     }
 
     private SettingsKeys() {

@@ -11,7 +11,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -26,9 +25,9 @@ import dev.lyricpatch.probe.core.LyricsDocument;
 
 /**
  * Resolves community lyrics by music id. The local community directory is
- * checked first, then the fixed source list (Worker custom domain, CDN,
- * GitHub raw). A small in-memory cache avoids querying the same id again
- * while the host process lives.
+ * checked first, then the configured Worker domain at the fixed
+ * /lyrics/<id>.lrc endpoint. A small in-memory cache avoids querying the same
+ * id again while the host process lives.
  */
 final class CommunityRepository {
     interface Listener {
@@ -228,29 +227,14 @@ final class CommunityRepository {
     }
 
     private HttpResult readHttp(long musicId, ModuleSettings settings) {
-        for (String template : SettingsKeys.SOURCE_URLS) {
-            if (template == null || template.trim().isEmpty()) {
-                continue;
-            }
-            HttpResult result = readHttpOne(musicId, template.trim(), settings);
-            if (result.document != null || result.definitiveMiss) {
-                return result;
-            }
-        }
-        return HttpResult.miss(false);
+        return readHttpOne(
+                musicId, SettingsKeys.lyricsUrl(settings.workerBaseUrl, musicId), settings);
     }
 
     private HttpResult readHttpOne(long musicId, String sourceUrl, ModuleSettings settings) {
         HttpURLConnection connection = null;
         try {
-            String template = sourceUrl.trim();
-            boolean hasPlaceholder = template.contains("{id}") || template.contains("{shard}");
-            String value = template.replace("{id}", Long.toString(musicId))
-                    .replace("{shard}", String.format(Locale.ROOT, "%02d", musicId % 100));
-            if (!hasPlaceholder) {
-                value = value.endsWith("/") ? value + musicId + ".lrc"
-                        : value + "/" + musicId + ".lrc";
-            }
+            String value = sourceUrl;
             URL url = new URL(value);
             String protocol = url.getProtocol();
             if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
