@@ -776,7 +776,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "0.2.13";
+        return "0.2.16";
     }
 
     private void configureWindow() {

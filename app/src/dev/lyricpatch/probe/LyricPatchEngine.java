@@ -12,13 +12,17 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,6 +45,8 @@ final class LyricPatchEngine {
 
     private static volatile LyricDataAdapter sAdapter;
     private static volatile Class<?> sManagerClass;
+    private static volatile Class<?> sListenerClass;
+    private static volatile Class<?> sMusicInfoClass;
     private static volatile Class<?> sStateClass;
     private static volatile Class<?> sLyricInfoClass;
     private static volatile Class<?> sCommonLyricLineClass;
@@ -54,7 +60,9 @@ final class LyricPatchEngine {
     private static volatile long sLastStateId = -1L;
     private static volatile Object sLastOfficialData;
     private static volatile long sLastOfficialDataId = -1L;
-    /** Snapshot of LrcLoaderManager.f74319e's listener list, taken before it is removed. */
+    /** Runtime listener map field; its obfuscated name changes between host builds. */
+    private static volatile Field sListenerMapField;
+    /** Snapshot of the current listener list, taken before the host removes it. */
     private static volatile Object sLastListenerList;
     private static volatile long sLastListenerListId = -1L;
 
@@ -62,8 +70,27 @@ final class LyricPatchEngine {
             new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Long, Boolean> sPatchToastShown =
             new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Long, Integer> sLocalWeights =
+    /**
+     * Mirrors the host's weak listener lifecycle. Entries are rebuilt only when
+     * a late result needs to notify listeners that the host already removed.
+     */
+    private static final ConcurrentHashMap<Long, CopyOnWriteArrayList<WeakReference<Object>>>
+            sRegisteredListeners =
             new ConcurrentHashMap<>();
+    private static final int MAX_REGISTERED_LISTENER_IDS = 8;
+    private static final ThreadLocal<SInputSnapshot> sSInputSnapshot = new ThreadLocal<>();
+
+    private static final class SInputSnapshot {
+        final Object input;
+        final long id;
+        final int weight;
+
+        SInputSnapshot(Object input, long id, int weight) {
+            this.input = input;
+            this.id = id;
+            this.weight = weight;
+        }
+    }
 
     private LyricPatchEngine() {
     }
@@ -81,6 +108,10 @@ final class LyricPatchEngine {
                     "com.netease.cloudmusic.module.lyric.e$d", false, loader);
             sLyricInfoClass = Class.forName(
                     "com.netease.cloudmusic.meta.LyricInfo", false, loader);
+            sListenerClass = Class.forName(
+                    "com.netease.cloudmusic.module.lyric.e$f", false, loader);
+            sMusicInfoClass = Class.forName(
+                    "com.netease.cloudmusic.meta.MusicInfo", false, loader);
         } catch (Throwable t) {
             LpLog.error("init lyric classes", t);
             return;
@@ -149,6 +180,23 @@ final class LyricPatchEngine {
             XposedHelpers.findAndHookMethod(
                     sManagerClass, "S", sAdapter.dataClass, boolean.class,
                     new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        sSInputSnapshot.remove();
+                        try {
+                            if (sAdapter != null && param.args != null && param.args.length > 0
+                                    && param.args[0] != null) {
+                                Object input = param.args[0];
+                                sSInputSnapshot.set(new SInputSnapshot(
+                                        input,
+                                        sAdapter.getMusicId(input),
+                                        sAdapter.weightOf(input)));
+                            }
+                        } catch (Throwable ignored) {
+                            sSInputSnapshot.remove();
+                        }
+                    }
+
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             handleOfficialDataResult(param, "S");
@@ -170,6 +218,104 @@ final class LyricPatchEngine {
         } catch (Throwable t) {
             LpLog.error("hook v0", t);
         }
+
+        hookListenerRegistration();
+        hookCacheWriteGuard();
+    }
+
+    private static void hookListenerRegistration() {
+        if (sListenerClass == null || sMusicInfoClass == null) {
+            return;
+        }
+        try {
+            XposedHelpers.findAndHookMethod(
+                    sManagerClass, "F0", sListenerClass, sMusicInfoClass,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if (param.args == null || param.args.length < 2
+                                        || param.args[0] == null || param.args[1] == null) {
+                                    return;
+                                }
+                                Object listener = param.args[0];
+                                long id = getMusicIdFromMusicInfo(param.args[1]);
+                                if (id <= 0L) {
+                                    return;
+                                }
+                                addRegisteredListener(id, listener);
+                                captureListenerList(param.thisObject, id);
+                                LpLog.debug(ModuleSettings.load(),
+                                        "registered listener id=" + id
+                                                + " class=" + listener.getClass().getName());
+                            } catch (Throwable t) {
+                                LpLog.error("hook F0", t);
+                            }
+                        }
+                    });
+        } catch (Throwable t) {
+            LpLog.error("hook F0", t);
+        }
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                    sManagerClass, "x0", sListenerClass,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if (param.args != null && param.args.length > 0
+                                        && param.args[0] != null) {
+                                    removeRegisteredListener(param.args[0]);
+                                }
+                            } catch (Throwable t) {
+                                LpLog.error("hook x0", t);
+                            }
+                        }
+                    });
+        } catch (Throwable t) {
+            LpLog.error("hook x0", t);
+        }
+    }
+
+    private static void hookCacheWriteGuard() {
+        if (sAdapter == null) {
+            return;
+        }
+        try {
+            XposedHelpers.findAndHookMethod(
+                    sManagerClass, "B0", sAdapter.dataClass, int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                if (param.args == null || param.args.length < 1
+                                        || param.args[0] == null) {
+                                    return;
+                                }
+                                Object data = param.args[0];
+                                if (!sAdapter.isKnownOfficialZero(data)) {
+                                    return;
+                                }
+                                if (!ModuleSettings.load().enabled) {
+                                    return;
+                                }
+                                long id = sAdapter.getMusicId(data);
+                                LyricsDocument document =
+                                        CommunityRepository.get().cached(id);
+                                if (document == null) {
+                                    return;
+                                }
+                                param.args[0] = sAdapter.buildPatched(document);
+                                LpLog.info("protected B0 write id=" + id);
+                            } catch (Throwable t) {
+                                LpLog.error("B0 write guard", t);
+                            }
+                        }
+                    });
+        } catch (Throwable t) {
+            LpLog.error("hook B0", t);
+        }
     }
 
     private static void onMediaMetadata(Object raw) {
@@ -190,7 +336,6 @@ final class LyricPatchEngine {
         sLastInspectedId = id;
 
         int localWeight = inspectLocalWeight(id);
-        sLocalWeights.put(id, localWeight);
         ModuleSettings settings = ModuleSettings.load();
         LpLog.debug(settings, "metadata id=" + id + " localWeight=" + localWeight);
         if (localWeight == 0) {
@@ -200,28 +345,78 @@ final class LyricPatchEngine {
 
     private static void handleOfficialDataResult(XC_MethodHook.MethodHookParam param,
                                                  String where) {
+        SInputSnapshot snapshot = null;
+        if ("S".equals(where)) {
+            snapshot = sSInputSnapshot.get();
+            sSInputSnapshot.remove();
+        }
+        Object sInput = snapshot != null ? snapshot.input
+                : ("S".equals(where) && param.args != null && param.args.length > 0
+                        ? param.args[0] : null);
+        int inputWeight = snapshot != null ? snapshot.weight
+                : (sAdapter != null && sInput != null ? sAdapter.weightOf(sInput) : -1);
+        long inputId = snapshot != null ? snapshot.id
+                : (sAdapter != null && sInput != null ? sAdapter.getMusicId(sInput) : -1L);
+        if (snapshot == null && "S".equals(where) && sInput != null) {
+            // No before hook ran (or it failed); derive a usable snapshot from the argument.
+            snapshot = new SInputSnapshot(sInput, inputId, inputWeight);
+        }
         try {
             Object result = param.getResult();
-            if (result == null || sAdapter == null) {
+            if (sAdapter == null) {
+                return;
+            }
+            if (result == null) {
+                Throwable failure = param.getThrowable();
+                if (failure != null) {
+                    LpLog.error("official lyric request failed " + where + " id=" + inputId, failure);
+                }
+                if ("S".equals(where) && sInput != null) {
+                    if (inputWeight >= 1 || inputWeight == -2) {
+                        param.setResult(sInput);
+                        reattachListenerList(getManagerInstance(), inputId);
+                        LpLog.info("preserved S after empty response id=" + inputId
+                                + " inputWeight=" + inputWeight);
+                        return;
+                    }
+                    // An empty response is a transport failure, not evidence of
+                    // official weight 0. Only reuse a document already fetched
+                    // by the metadata/v0 path; never start a new lookup/report.
+                    LyricsDocument cached = CommunityRepository.get().cached(inputId);
+                    if (cached != null && ModuleSettings.load().enabled) {
+                        param.setResult(sAdapter.buildPatched(cached));
+                        reattachListenerList(getManagerInstance(), inputId);
+                        LpLog.info("patched S from cached document after empty response id="
+                                + inputId + " communityWeight=" + cached.getWeight());
+                        schedulePersist(cached);
+                    }
+                }
                 return;
             }
             int weight = sAdapter.weightOf(result);
             long id = sAdapter.getMusicId(result);
-            if ("k0".equals(where) && id > 0L) {
-                sLocalWeights.put(id, weight);
-            }
-            if (weight != 0 || !sAdapter.isKnownOfficialZero(result)) {
+            if (weight >= 1 || weight == -2) {
                 return;
             }
             if (id <= 0L) {
                 return;
             }
-            Integer localWeight = sLocalWeights.get(id);
-            if (localWeight != null && localWeight >= 1) {
-                return;
-            }
             ModuleSettings settings = ModuleSettings.load();
             if (!settings.enabled) {
+                return;
+            }
+            if ("S".equals(where) && sInput != null && inputId == id
+                    && (inputWeight >= 1 || inputWeight == -2)) {
+                // Keep an existing local rolling / word-timed lyric (including a
+                // LyricPatch file from an earlier launch) when the server returns
+                // an unscrolling or unreadable result.
+                param.setResult(sInput);
+                reattachListenerList(getManagerInstance(), id);
+                LpLog.info("preserved S id=" + id
+                        + " inputWeight=" + inputWeight + " resultWeight=" + weight);
+                return;
+            }
+            if (weight != 0 || !sAdapter.isKnownOfficialZero(result)) {
                 return;
             }
             long timeout = isMainThread() ? 0L : 2200L;
@@ -232,7 +427,8 @@ final class LyricPatchEngine {
             }
             Object patched = sAdapter.buildPatched(document);
             param.setResult(patched);
-            LpLog.debug(settings, "patched " + where + " id=" + id
+            reattachListenerList(getManagerInstance(), id);
+            LpLog.info("patched " + where + " id=" + id
                     + " officialWeight=0 communityWeight=" + document.getWeight());
             schedulePersist(document);
         } catch (Throwable t) {
@@ -282,6 +478,7 @@ final class LyricPatchEngine {
                     param.method, param.thisObject, new Object[]{patched, state});
             if (info != null) {
                 param.setResult(info);
+                reattachListenerList(getManagerInstance(), id);
                 LpLog.debug(settings, "patched v0 id=" + id
                         + " communityWeight=" + document.getWeight());
                 schedulePersist(document);
@@ -457,7 +654,7 @@ final class LyricPatchEngine {
             Method i0 = sManagerClass.getMethod("I0", sLyricInfoClass);
             i0.invoke(manager, info);
         } catch (Throwable t) {
-            LpLog.debug(ModuleSettings.load(), "refresh I0 failed " + t);
+            LpLog.error("refresh I0", t);
         }
         try {
             reattachListenerList(manager, musicId);
@@ -465,54 +662,295 @@ final class LyricPatchEngine {
                     "o0", sLyricInfoClass, boolean.class);
             o0.setAccessible(true);
             o0.invoke(manager, info, true);
+            LpLog.info("published lyric info id=" + musicId
+                    + " " + describeLyricInfo(info));
         } catch (Throwable t) {
-            LpLog.debug(ModuleSettings.load(), "refresh o0 failed " + t);
+            LpLog.error("refresh o0", t);
         }
     }
 
     /**
-     * LrcLoaderManager drops its listener list (f74319e) after the first
-     * onLrcLoaded delivery. A late notice update would then be silently
-     * ignored by o0(). Keep the list object captured from v0() and put it
-     * back before calling o0() again; o0() itself removes it afterwards.
+     * LrcLoaderManager drops its listener map entry after the first
+     * onLrcLoaded delivery. A late refresh would then be ignored by o0().
+     * Rebuild a fresh list from the strong listener refs captured at F0()
+     * before notifying; the host removes the temporary map entry afterwards.
      */
     private static void captureListenerList(Object manager, long musicId) {
         try {
-            Field field = sManagerClass.getDeclaredField("f74319e");
-            field.setAccessible(true);
+            Field field = findListenerMapField(manager, musicId);
+            if (field == null) {
+                throw new NoSuchFieldException("listener map field");
+            }
             Object mapObject = field.get(manager);
             if (mapObject instanceof Map) {
                 Object list = ((Map<?, ?>) mapObject).get(musicId);
                 if (list != null) {
                     sLastListenerList = list;
                     sLastListenerListId = musicId;
+                    LpLog.debug(ModuleSettings.load(),
+                            "captured listeners id=" + musicId
+                                    + " field=" + field.getName()
+                                    + " " + describeListenerList(list));
                 }
             }
         } catch (Throwable t) {
-            LpLog.debug(ModuleSettings.load(), "capture listener list failed " + t);
+            LpLog.error("capture listener list", t);
         }
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void reattachListenerList(Object manager, long musicId) {
         Object list = sLastListenerList;
-        if (list == null || sLastListenerListId != musicId) {
+        if (manager == null) {
             return;
         }
         try {
-            Field field = sManagerClass.getDeclaredField("f74319e");
-            field.setAccessible(true);
+            Field field = findListenerMapField(manager, musicId);
+            if (field == null) {
+                return;
+            }
             Object mapObject = field.get(manager);
             if (!(mapObject instanceof Map)) {
                 return;
             }
             Map map = (Map) mapObject;
+            CopyOnWriteArrayList<WeakReference<Object>> registered =
+                    sRegisteredListeners.get(musicId);
+            CopyOnWriteArrayList<WeakReference<Object>> fresh =
+                    new CopyOnWriteArrayList<>();
+            if (registered != null) {
+                for (WeakReference<Object> reference : registered) {
+                    Object listener = reference == null ? null : reference.get();
+                    if (listener != null && !containsListener(fresh, listener)) {
+                        fresh.add(new WeakReference<>(listener));
+                    }
+                }
+            }
+            Object existing = map.get(musicId);
+            if (existing instanceof Collection) {
+                for (Object item : (Collection<?>) existing) {
+                    Object listener = item instanceof WeakReference
+                            ? ((WeakReference<?>) item).get() : item;
+                    if (listener != null && !containsListener(fresh, listener)) {
+                        fresh.add(new WeakReference<>(listener));
+                    }
+                }
+            }
+            if (!fresh.isEmpty()) {
+                map.put(musicId, fresh);
+                LpLog.info("listeners reattached id=" + musicId
+                        + " registered=" + fresh.size());
+                return;
+            }
+            if (list == null || sLastListenerListId != musicId) {
+                return;
+            }
             if (!map.containsKey(musicId)) {
                 map.put(musicId, list);
-                LpLog.debug(ModuleSettings.load(), "listeners reattached id=" + musicId);
+                LpLog.info("listeners reattached id=" + musicId);
             }
         } catch (Throwable t) {
-            LpLog.debug(ModuleSettings.load(), "reattach listener list failed " + t);
+            LpLog.error("reattach listener list", t);
+        }
+    }
+
+    /**
+     * The host obfuscates field names between releases, so locate the listener
+     * map by type and contents instead of hard-coding a decompiler name.
+     */
+    private static Field findListenerMapField(Object manager, long musicId) throws Exception {
+        Field cached = sListenerMapField;
+        if (cached != null && isListenerMapField(cached, manager, musicId)) {
+            return cached;
+        }
+        Field preferredByGenericType = null;
+        Field preferredByContent = null;
+        Field fallback = null;
+        for (Field field : sManagerClass.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers())
+                    || !Map.class.isAssignableFrom(field.getType())) {
+                continue;
+            }
+            field.setAccessible(true);
+            Object value = field.get(manager);
+            if (!(value instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> map = (Map<?, ?>) value;
+            if (musicId > 0L && map.containsKey(musicId)) {
+                sListenerMapField = field;
+                return field;
+            }
+            if (preferredByGenericType == null
+                    && field.getGenericType().getTypeName().contains("CopyOnWriteArrayList")) {
+                preferredByGenericType = field;
+            }
+            if (preferredByContent == null && hasCollectionValues(map)) {
+                preferredByContent = field;
+            }
+            if (fallback == null) {
+                fallback = field;
+            }
+        }
+        Field chosen = preferredByGenericType != null
+                ? preferredByGenericType
+                : (preferredByContent != null ? preferredByContent : fallback);
+        if (preferredByGenericType != null || preferredByContent != null) {
+            sListenerMapField = chosen;
+        }
+        return chosen;
+    }
+
+    private static boolean isListenerMapField(Field field, Object manager, long musicId)
+            throws Exception {
+        field.setAccessible(true);
+        Object value = field.get(manager);
+        if (!(value instanceof Map)) {
+            return false;
+        }
+        Map<?, ?> map = (Map<?, ?>) value;
+        return (musicId > 0L && map.containsKey(musicId))
+                || hasCollectionValues(map)
+                || field.getGenericType().getTypeName().contains("CopyOnWriteArrayList");
+    }
+
+    private static boolean hasCollectionValues(Map<?, ?> map) {
+        for (Object value : map.values()) {
+            if (value instanceof Collection) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void addRegisteredListener(long musicId, Object listener) {
+        CopyOnWriteArrayList<WeakReference<Object>> listeners =
+                sRegisteredListeners.get(musicId);
+        if (listeners == null) {
+            CopyOnWriteArrayList<WeakReference<Object>> created =
+                    new CopyOnWriteArrayList<>();
+            CopyOnWriteArrayList<WeakReference<Object>> previous =
+                    sRegisteredListeners.putIfAbsent(musicId, created);
+            listeners = previous != null ? previous : created;
+        }
+        for (WeakReference<Object> reference : listeners) {
+            Object current = reference == null ? null : reference.get();
+            if (current == null) {
+                listeners.remove(reference);
+            } else if (current == listener) {
+                return;
+            }
+        }
+        listeners.add(new WeakReference<>(listener));
+        pruneRegisteredListenerIds(musicId);
+    }
+
+    private static void removeRegisteredListener(Object listener) {
+        for (Map.Entry<Long, CopyOnWriteArrayList<WeakReference<Object>>> entry
+                : sRegisteredListeners.entrySet()) {
+            CopyOnWriteArrayList<WeakReference<Object>> listeners = entry.getValue();
+            for (WeakReference<Object> reference : listeners) {
+                Object current = reference == null ? null : reference.get();
+                if (current == null || current == listener) {
+                    listeners.remove(reference);
+                }
+            }
+            if (listeners.isEmpty()) {
+                sRegisteredListeners.remove(entry.getKey(), listeners);
+            }
+        }
+    }
+
+    private static boolean containsListener(
+            CopyOnWriteArrayList<WeakReference<Object>> listeners, Object listener) {
+        for (WeakReference<Object> reference : listeners) {
+            Object current = reference == null ? null : reference.get();
+            if (current == null) {
+                listeners.remove(reference);
+            } else if (current == listener) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void pruneRegisteredListenerIds(long currentId) {
+        for (Map.Entry<Long, CopyOnWriteArrayList<WeakReference<Object>>> entry
+                : sRegisteredListeners.entrySet()) {
+            CopyOnWriteArrayList<WeakReference<Object>> listeners = entry.getValue();
+            for (WeakReference<Object> reference : listeners) {
+                if (reference == null || reference.get() == null) {
+                    listeners.remove(reference);
+                }
+            }
+            if (listeners.isEmpty()) {
+                sRegisteredListeners.remove(entry.getKey(), listeners);
+            }
+        }
+        int overflow = sRegisteredListeners.size() - MAX_REGISTERED_LISTENER_IDS;
+        if (overflow <= 0) {
+            return;
+        }
+        for (Long id : sRegisteredListeners.keySet()) {
+            if (id != currentId) {
+                sRegisteredListeners.remove(id);
+                if (--overflow <= 0) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private static long getMusicIdFromMusicInfo(Object musicInfo) {
+        if (musicInfo == null || sMusicInfoClass == null) {
+            return -1L;
+        }
+        try {
+            Object value = sMusicInfoClass.getMethod("getFilterMusicId").invoke(musicInfo);
+            if (value instanceof Number && ((Number) value).longValue() > 0L) {
+                return ((Number) value).longValue();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Object value = sMusicInfoClass.getMethod("getId").invoke(musicInfo);
+            return value instanceof Number ? ((Number) value).longValue() : -1L;
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
+    private static String describeListenerList(Object rawList) {
+        if (!(rawList instanceof Collection)) {
+            return "listeners=unknown";
+        }
+        int total = 0;
+        int live = 0;
+        StringBuilder classes = new StringBuilder();
+        for (Object item : (Collection<?>) rawList) {
+            total++;
+            Object target = item instanceof WeakReference
+                    ? ((WeakReference<?>) item).get() : item;
+            if (target != null) {
+                live++;
+                if (classes.length() > 0) {
+                    classes.append(',');
+                }
+                classes.append(target.getClass().getName());
+            }
+        }
+        return "listeners=" + total + "/" + live + (classes.length() > 0 ? " [" + classes + "]" : "");
+    }
+
+    private static String describeLyricInfo(Object info) {
+        try {
+            Object type = sLyricInfoClass.getMethod("getLyricInfoType").invoke(info);
+            Object unscrolling = sLyricInfoClass.getMethod("isUnScrolling").invoke(info);
+            Object rawLines = sLyricInfoClass.getMethod("getSortLines").invoke(info);
+            int lines = rawLines instanceof List ? ((List<?>) rawLines).size() : -1;
+            return "type=" + type + " unscrolling=" + unscrolling + " lines=" + lines;
+        } catch (Throwable t) {
+            return "state=unreadable(" + t.getClass().getSimpleName() + ")";
         }
     }
 
@@ -536,13 +974,15 @@ final class LyricPatchEngine {
         ModuleSettings settings = ModuleSettings.load();
         LpLog.info("lyric applied id=" + id + " weight=" + document.getWeight()
                 + " lines=" + document.getLineCount());
-        if (sPatchToastShown.putIfAbsent(id, Boolean.TRUE) == null) {
-            LpToast.show(settings, "LyricPatch：歌词已补全（ID " + id + "）");
-        }
         CommunityRepository.get().execute(new Runnable() {
             @Override
             public void run() {
-                if (!persistNow(document)) {
+                if (persistNow(document)) {
+                    if (sPatchToastShown.putIfAbsent(id, Boolean.TRUE) == null) {
+                        LpToast.show(ModuleSettings.load(),
+                                "LyricPatch：歌词已补全（ID " + id + "）");
+                    }
+                } else {
                     sPersisted.remove(id, document);
                 }
             }
@@ -675,14 +1115,23 @@ final class LyricPatchEngine {
             if (files == null) {
                 return -1;
             }
-            File file = new File(new File(files, "LrcCache"), Long.toString(musicId));
-            if (!file.isFile() || file.length() <= 0L
-                    || file.length() > LyricsCodec.MAX_INPUT_CHARS) {
-                return -1;
+            int result = -1;
+            String[] directories = new String[]{"LrcDownload", "LrcCache"};
+            for (String directory : directories) {
+                File file = new File(new File(files, directory), Long.toString(musicId));
+                if (!file.isFile() || file.length() <= 0L
+                        || file.length() > LyricsCodec.MAX_INPUT_CHARS) {
+                    continue;
+                }
+                byte[] bytes = Files.readAllBytes(file.toPath());
+                int weight = LyricsCodec.inspectOfficialWeight(
+                        new String(bytes, StandardCharsets.UTF_8));
+                if (weight != -1) {
+                    return weight;
+                }
+                result = weight;
             }
-            byte[] bytes = Files.readAllBytes(file.toPath());
-            return LyricsCodec.inspectOfficialWeight(
-                    new String(bytes, StandardCharsets.UTF_8));
+            return result;
         } catch (Throwable t) {
             return -1;
         }

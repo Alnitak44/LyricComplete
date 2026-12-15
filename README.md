@@ -2,7 +2,7 @@
 
 面向网易云音乐的社区歌词补全 LSPosed 模块。当官方歌词缺失、只有不滚动的纯文本、或歌词无效时，用社区维护的带时间轴歌词在**本机**补全歌词显示；官方已有普通滚动或逐字歌词时完全不查询、不修改。纯音乐（`pureMusic` 或纯音乐占位）会被完全跳过。
 
-> 当前为开发版 0.2.13，包名 `dev.lyricpatch.probe` 为开发期包名，正式发布前会更换。
+> 当前为开发版 0.2.16，包名 `dev.lyricpatch.probe` 为开发期包名，正式发布前会更换。
 >
 > 注意：当前 Worker 自定义域 `lyriccomplete.nayo.indevs.in` 是临时借用 `nayo.indevs.in` 的子域，正式发行前必须更换。
 
@@ -66,7 +66,7 @@
 
 自动上报只是「有人想要这首歌」的信号，不是歌词投稿。请勿把没有歌词文件的请求当作已补全。
 
-## 客户端设置（0.2.13）
+## 客户端设置（0.2.16）
 
 - 总开关「自动补全」（默认开，页面顶部独立卡片，实时显示启用状态）
 - 同时写入词幕文件（默认关）
@@ -110,7 +110,7 @@
 .\app\build.ps1
 ```
 
-脚本默认使用 `D:\项目\A-工具` 下的 JDK 与 SDK，可用 `JAVA_HOME` / `ANDROID_SDK_ROOT` 覆盖。中间产物在 `build/`，APK 产物在 `dist/lyricpatch-0.2.13.apk`。签名 keystore（`app/signing/probe-debug.keystore`）与构建产物不入库。
+脚本默认使用 `D:\项目\A-工具` 下的 JDK 与 SDK，可用 `JAVA_HOME` / `ANDROID_SDK_ROOT` 覆盖。中间产物在 `build/`，APK 产物在 `dist/lyricpatch-0.2.16.apk`。签名 keystore（`app/signing/probe-debug.keystore`）与构建产物不入库。
 
 ## 文档
 

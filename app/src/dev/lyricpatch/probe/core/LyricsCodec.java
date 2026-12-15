@@ -608,12 +608,15 @@ public final class LyricsCodec {
             if (obj.optBoolean("pureMusic", false)) {
                 return -2;
             }
+            String type = textOrEmpty(obj, "lyricInfoType");
+            if (type.contains("Lyric_Error") || type.contains("Lyric_Local_Miss")
+                    || type.contains("Lyric_Loading")) {
+                return -1;
+            }
             if (obj.has("lyricValid") && !obj.optBoolean("lyricValid", true)) {
                 return 0;
             }
-            String type = textOrEmpty(obj, "lyricInfoType");
-            if (type.contains("Lyric_Not_Collected") || type.contains("Lyric_No_Lyrics")
-                    || type.contains("Lyric_Error")) {
+            if (type.contains("Lyric_Not_Collected") || type.contains("Lyric_No_Lyrics")) {
                 return 0;
             }
             String yrc = textOrEmpty(obj, "yrc");
