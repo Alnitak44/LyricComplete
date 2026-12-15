@@ -11,7 +11,6 @@ public final class SettingsKeys {
     public static final String PREFS_NAME = "settings";
     public static final String KEY_ENABLED = "enabled";
     public static final String KEY_WRITE_LYRICON = "write_lyricon";
-    public static final String KEY_SOURCE_URL = "source_url";
     public static final String KEY_DEBUG_LOG = "debug_log";
     public static final String KEY_AUTO_REPORT = "auto_report";
     public static final String KEY_REPORT_URL = "report_url";

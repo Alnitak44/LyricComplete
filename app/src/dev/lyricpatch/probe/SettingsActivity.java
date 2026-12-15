@@ -1,5 +1,8 @@
 package dev.lyricpatch.probe;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -22,6 +25,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -57,8 +61,10 @@ public final class SettingsActivity extends Activity {
     private Switch lyriconSwitch;
     private Switch debugSwitch;
     private Switch reportSwitch;
-    private EditText sourceEdit;
     private EditText reportUrlEdit;
+    private LinearLayout reportUrlContainer;
+    private ValueAnimator reportUrlAnimator;
+    private boolean reportUrlExpanded;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -95,6 +101,23 @@ public final class SettingsActivity extends Activity {
         content.addView(text("网易云音乐 · 本地歌词补全", 14, TEXT_MUTED, Typeface.NORMAL, 0.01f));
         content.addView(space(24));
 
+        content.addView(sectionLabel("总开关"));
+        content.addView(space(8));
+
+        LinearLayout masterPanel = new LinearLayout(this);
+        masterPanel.setOrientation(LinearLayout.VERTICAL);
+        masterPanel.setBackground(rounded(PANEL, 18, PANEL_STROKE, 1));
+
+        enabledSwitch = makeSwitch();
+        enabledSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_ENABLED, true));
+        addToggleRow(masterPanel,
+                "启用自动补全",
+                "关闭后本模块不介入歌词加载",
+                enabledSwitch,
+                false);
+        content.addView(masterPanel);
+        content.addView(space(20));
+
         content.addView(buildStatusPanel());
         content.addView(space(28));
 
@@ -113,21 +136,13 @@ public final class SettingsActivity extends Activity {
         switchPanel.setOrientation(LinearLayout.VERTICAL);
         switchPanel.setBackground(rounded(PANEL, 18, PANEL_STROKE, 1));
 
-        enabledSwitch = makeSwitch();
-        enabledSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_ENABLED, true));
-        addToggleRow(switchPanel,
-                "启用自动补全",
-                "关闭后本模块不介入歌词加载",
-                enabledSwitch,
-                false);
-
         lyriconSwitch = makeSwitch();
         lyriconSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_WRITE_LYRICON, false));
         addToggleRow(switchPanel,
                 "同时写入词幕文件",
                 "向 LyriconDownload/<音乐ID> 写入一份，供词幕状态栏歌词使用",
                 lyriconSwitch,
-                true);
+                false);
 
         debugSwitch = makeSwitch();
         debugSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_DEBUG_LOG, false));
@@ -147,27 +162,22 @@ public final class SettingsActivity extends Activity {
         content.addView(switchPanel);
         content.addView(space(28));
 
-        content.addView(sectionLabel("社区源"));
-        content.addView(space(10));
-        content.addView(text("社区源地址", 13, TEXT_SOFT, Typeface.NORMAL, 0.01f));
+        content.addView(sectionLabel("社区歌词"));
         content.addView(space(8));
-
-        sourceEdit = new EditText(this);
-        sourceEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        sourceEdit.setTextColor(TEXT);
-        sourceEdit.setHintTextColor(TEXT_FAINT);
-        sourceEdit.setHint("https://example.com/lyrics/{id}.json");
-        sourceEdit.setSingleLine(true);
-        sourceEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        sourceEdit.setBackground(rounded(FIELD, 12, PANEL_STROKE, 1));
-        sourceEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
-        sourceEdit.setText(prefs.getString(SettingsKeys.KEY_SOURCE_URL, SettingsKeys.DEFAULT_SOURCE_URL));
-        content.addView(sourceEdit, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        content.addView(space(10));
         content.addView(text(
-                "支持 {id} 与 {shard} 占位符（shard 为音乐 ID 末两位）。留空时只查找本地社区目录：",
+                "社区歌词固定来自 GitHub 上的 LyricComplete 仓库，无需设置：",
+                13, TEXT_SOFT, Typeface.NORMAL, 0.015f));
+        content.addView(space(5));
+
+        TextView sourcePath = text(
+                SettingsKeys.DEFAULT_SOURCE_URL, 11, TEXT_SOFT, Typeface.NORMAL, 0f);
+        sourcePath.setTypeface(Typeface.MONOSPACE);
+        sourcePath.setTextIsSelectable(true);
+        content.addView(sourcePath);
+        content.addView(space(14));
+
+        content.addView(text(
+                "本地优先目录（存在即命中）：",
                 12, TEXT_MUTED, Typeface.NORMAL, 0.01f));
         content.addView(space(5));
 
@@ -178,10 +188,12 @@ public final class SettingsActivity extends Activity {
         path.setTypeface(Typeface.MONOSPACE);
         path.setTextIsSelectable(true);
         content.addView(path);
-        content.addView(space(22));
 
-        content.addView(text("上报地址（可选）", 13, TEXT_SOFT, Typeface.NORMAL, 0.01f));
-        content.addView(space(8));
+        reportUrlContainer = new LinearLayout(this);
+        reportUrlContainer.setOrientation(LinearLayout.VERTICAL);
+        reportUrlContainer.addView(space(22));
+        reportUrlContainer.addView(text("上报地址（可选）", 13, TEXT_SOFT, Typeface.NORMAL, 0.01f));
+        reportUrlContainer.addView(space(8));
 
         reportUrlEdit = new EditText(this);
         reportUrlEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -193,13 +205,19 @@ public final class SettingsActivity extends Activity {
         reportUrlEdit.setBackground(rounded(FIELD, 12, PANEL_STROKE, 1));
         reportUrlEdit.setPadding(dp(14), dp(12), dp(14), dp(12));
         reportUrlEdit.setText(prefs.getString(SettingsKeys.KEY_REPORT_URL, SettingsKeys.DEFAULT_REPORT_URL));
-        content.addView(reportUrlEdit, new LinearLayout.LayoutParams(
+        reportUrlContainer.addView(reportUrlEdit, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        content.addView(space(8));
-        content.addView(text(
-                "开启「自动上报缺失歌词」后，社区查无结果时向此地址 POST 音乐 ID。留空则不上报。",
+        reportUrlContainer.addView(space(8));
+        reportUrlContainer.addView(text(
+                "社区查无结果时向此地址 POST 音乐 ID；留空则不上报。",
                 12, TEXT_MUTED, Typeface.NORMAL, 0.01f));
+        reportUrlExpanded = reportSwitch.isChecked();
+        reportUrlContainer.setVisibility(reportUrlExpanded ? View.VISIBLE : View.GONE);
+        reportSwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
+                animateReportUrl(isChecked, true));
+        content.addView(reportUrlContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(space(30));
 
         Button save = new Button(this);
@@ -386,11 +404,91 @@ public final class SettingsActivity extends Activity {
         editor.putBoolean(SettingsKeys.KEY_WRITE_LYRICON, lyriconSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_DEBUG_LOG, debugSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_AUTO_REPORT, reportSwitch.isChecked());
-        editor.putString(SettingsKeys.KEY_SOURCE_URL, sourceEdit.getText().toString().trim());
         editor.putString(SettingsKeys.KEY_REPORT_URL, reportUrlEdit.getText().toString().trim());
         editor.commit();
         makePrefsWorldReadable();
         Toast.makeText(this, "已保存，重新打开网易云后生效", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Height + fade animation for the report URL block, shown only when auto report is on. */
+    private void animateReportUrl(boolean expand, boolean animate) {
+        if (reportUrlContainer == null || reportUrlExpanded == expand) {
+            return;
+        }
+        reportUrlExpanded = expand;
+        if (reportUrlAnimator != null) {
+            ValueAnimator previous = reportUrlAnimator;
+            reportUrlAnimator = null;
+            previous.cancel();
+        }
+
+        final ViewGroup.LayoutParams params = reportUrlContainer.getLayoutParams();
+        if (params == null) {
+            reportUrlContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
+            return;
+        }
+        if (!animate) {
+            params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            reportUrlContainer.setAlpha(1f);
+            reportUrlContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
+            reportUrlContainer.requestLayout();
+            return;
+        }
+
+        final int startHeight;
+        final int targetHeight;
+        if (expand) {
+            int width = reportUrlContainer.getWidth();
+            if (width <= 0) {
+                width = getResources().getDisplayMetrics().widthPixels - dp(48);
+            }
+            reportUrlContainer.measure(
+                    View.MeasureSpec.makeMeasureSpec(Math.max(0, width), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            targetHeight = reportUrlContainer.getMeasuredHeight();
+            startHeight = reportUrlContainer.getVisibility() == View.VISIBLE
+                    ? reportUrlContainer.getHeight() : 0;
+            params.height = startHeight;
+            reportUrlContainer.setVisibility(View.VISIBLE);
+        } else {
+            startHeight = reportUrlContainer.getHeight();
+            targetHeight = 0;
+        }
+
+        if (startHeight == targetHeight) {
+            params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            reportUrlContainer.setAlpha(1f);
+            reportUrlContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
+            reportUrlContainer.requestLayout();
+            return;
+        }
+
+        final ValueAnimator animator = ValueAnimator.ofInt(startHeight, targetHeight);
+        reportUrlAnimator = animator;
+        animator.setDuration(240L);
+        animator.setInterpolator(new DecelerateInterpolator());
+        animator.addUpdateListener(animation -> {
+            float fraction = animation.getAnimatedFraction();
+            params.height = (Integer) animation.getAnimatedValue();
+            reportUrlContainer.setAlpha(expand
+                    ? Math.min(1f, fraction * 1.4f)
+                    : Math.max(0f, 1f - fraction * 1.2f));
+            reportUrlContainer.requestLayout();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (reportUrlAnimator != animation) {
+                    return;
+                }
+                reportUrlAnimator = null;
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                reportUrlContainer.setAlpha(1f);
+                reportUrlContainer.setVisibility(expand ? View.VISIBLE : View.GONE);
+                reportUrlContainer.requestLayout();
+            }
+        });
+        animator.start();
     }
 
     /**
@@ -478,7 +576,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "0.2.2";
+        return "0.2.3";
     }
 
     private void configureWindow() {
