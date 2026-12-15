@@ -12,6 +12,7 @@
 
 ## 已完成
 
+- Worker 防滥用（2026-12-15，无客户端改动）：`/report` 每 IP 每分钟 6 次、每 IP 每天 20 次、全站每天 200 次预算（Durable Object `RateGuard`，日计数落 DO 存储）；上报前用网易云歌曲接口校验 ID 真实存在（缓存 24h），假 ID 404；已有请求 / 已有歌词返回 duplicate / already，不重复写；请求体 >1KB 返回 413；`/report` 不再放开 CORS；`/admin/api/login` 每 IP 每分钟 10 次；`/lyrics` 缓存未命中回源时也计数（每 IP 每分钟 60 次、全站每天 30000 次）。阈值在 `worker/wrangler.toml` 的 `[vars]`。
 - 0.2.10：前端重做。模块设置页改为卡片式布局（应用图标头部、总开关状态卡、编号步骤、图标开关行、工作方式说明、可折叠的高级区、自绘开关控件）；管理后台重做（歌曲封面/歌名/歌手、搜索与筛选、LRC 实时预览与格式提示、自定义确认框、更多菜单）。后台列表通过网易云歌曲接口补全歌曲信息（服务端缓存 24 小时，仅用于展示，接口不可用时自动退回只显示 ID）。安卓设置页仅做了等比设计稿截图和编译验证，未在真机/模拟器上运行（当前机器无法启动模拟器）。
 - 0.2.9：修复上报成功后的歌词提示不显示——LrcLoaderManager 首次 `onLrcLoaded` 后已移除 listener 列表，晚到的 `o0()` 被静默忽略；现在在 `v0()` 时捕获 `f74319e` 的 listener 列表，晚到通知前重新挂回再调用 `o0()`。管理后台新增删除：请求卡片可「删除请求」/「删除歌词」，手动 ID 可删除歌词（`POST /admin/api/delete`，target=`request`/`data`）。
 - 0.2.8：修复 0.2.7 真机实测全链路不可用。日志确认 `raw.githubusercontent.com` 被 `Connection reset`、`*.workers.dev` 被 DNS 污染到 Facebook IP；Worker 绑定自定义域 `lyriccomplete.nayo.indevs.in`，客户端社区源改为 Worker 自定义域 → jsDelivr → GitHub raw 回退，上报地址默认同域并自动迁移旧值；HTTP 超时放宽到 4s。另补入第一首社区歌词 `data/62/3391772362.lrc`。
@@ -52,7 +53,7 @@
 
 - GitHub 仓库单文件 2 MB 上限足够（单首歌词通常 5–100 KB），全仓库建议控制在 1 GB 内。
 - 已部署 Worker 并绑定自定义域 `lyriccomplete.nayo.indevs.in` 作为默认源；`raw.githubusercontent.com` 仅作末级回退。
-- 若上报量过大：Cloudflare Rate Limiting 或 Worker 内加 token（`REPORT_TOKEN`）。
+- 上报量过大：Worker 内置防滥用已上线（见「已完成」）；仍不够时可在 Cloudflare 控制台加 WAF Rate Limiting 或启用 `REPORT_TOKEN`。
 - 可选索引文件 / manifest 以减少 404（目前不必要）。
 
 ### 1.0 发布
