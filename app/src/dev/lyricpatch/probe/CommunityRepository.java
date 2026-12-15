@@ -177,6 +177,7 @@ final class CommunityRepository {
             }
             failures.put(musicId, System.currentTimeMillis());
             if (definitiveMiss) {
+                LpLog.info("community miss id=" + musicId);
                 ReportClient.get().report(musicId, settings);
             }
             return null;
@@ -207,7 +208,7 @@ final class CommunityRepository {
             byte[] bytes = Files.readAllBytes(file.toPath());
             LyricsDocument document = LyricsCodec.parseCommunity(
                     musicId, new String(bytes, StandardCharsets.UTF_8));
-            LpLog.debug(settings, "community local hit id=" + musicId
+            LpLog.info("community local hit id=" + musicId
                     + " weight=" + document.getWeight()
                     + " lines=" + document.getLineCount());
             return document;
@@ -269,7 +270,7 @@ final class CommunityRepository {
             String json = readLimited(connection.getInputStream(), LyricsCodec.MAX_INPUT_CHARS);
             try {
                 LyricsDocument document = LyricsCodec.parseCommunity(musicId, json);
-                LpLog.debug(settings, "community http hit id=" + musicId
+                LpLog.info("community http hit id=" + musicId
                         + " weight=" + document.getWeight()
                         + " lines=" + document.getLineCount());
                 return HttpResult.hit(document);

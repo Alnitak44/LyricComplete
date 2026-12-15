@@ -12,6 +12,7 @@ public final class SettingsKeys {
     public static final String KEY_ENABLED = "enabled";
     public static final String KEY_WRITE_LYRICON = "write_lyricon";
     public static final String KEY_DEBUG_LOG = "debug_log";
+    public static final String KEY_TOAST_FEEDBACK = "toast_feedback";
     public static final String KEY_AUTO_REPORT = "auto_report";
     public static final String KEY_REPORT_URL = "report_url";
 

@@ -61,6 +61,7 @@ public final class SettingsActivity extends Activity {
     private Switch lyriconSwitch;
     private Switch debugSwitch;
     private Switch reportSwitch;
+    private Switch toastSwitch;
     private EditText reportUrlEdit;
     private LinearLayout reportUrlContainer;
     private ValueAnimator reportUrlAnimator;
@@ -125,7 +126,8 @@ public final class SettingsActivity extends Activity {
         content.addView(space(8));
         content.addView(text(
                 "只在官方歌词缺失、纯文本或不滚动时请求社区源；已有普通滚动或逐字歌词时保持官方内容。"
-                        + " 社区歌词只写入本机，不会上传你的播放记录。",
+                        + " 社区歌词只写入本机，不会上传你的播放记录。"
+                        + " 补全或上报成功会弹出 Toast 并写入运行日志。",
                 13, TEXT_SOFT, Typeface.NORMAL, 0.015f));
         content.addView(space(22));
 
@@ -158,6 +160,14 @@ public final class SettingsActivity extends Activity {
                 "自动上报缺失歌词",
                 "社区查无结果时上报音乐 ID，等待社区补全；不含账号与播放记录",
                 reportSwitch,
+                true);
+
+        toastSwitch = makeSwitch();
+        toastSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_TOAST_FEEDBACK, true));
+        addToggleRow(switchPanel,
+                "运行提示（Toast）",
+                "补全或上报成功时弹出短提示",
+                toastSwitch,
                 true);
         content.addView(switchPanel);
         content.addView(space(28));
@@ -404,6 +414,7 @@ public final class SettingsActivity extends Activity {
         editor.putBoolean(SettingsKeys.KEY_WRITE_LYRICON, lyriconSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_DEBUG_LOG, debugSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_AUTO_REPORT, reportSwitch.isChecked());
+        editor.putBoolean(SettingsKeys.KEY_TOAST_FEEDBACK, toastSwitch.isChecked());
         editor.putString(SettingsKeys.KEY_REPORT_URL, reportUrlEdit.getText().toString().trim());
         editor.commit();
         makePrefsWorldReadable();
@@ -576,7 +587,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "0.2.3";
+        return "0.2.4";
     }
 
     private void configureWindow() {

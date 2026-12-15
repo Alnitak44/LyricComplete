@@ -2,7 +2,7 @@
 
 面向网易云音乐的社区歌词补全 LSPosed 模块。当官方歌词缺失、只有不滚动的纯文本、或只有「纯音乐」占位时，用社区维护的带时间轴歌词在**本机**补全歌词显示；官方已有普通滚动或逐字歌词时完全不查询、不修改。
 
-> 当前为开发版 0.2.3，包名 `dev.lyricpatch.probe` 为开发期包名，正式发布前会更换。
+> 当前为开发版 0.2.4，包名 `dev.lyricpatch.probe` 为开发期包名，正式发布前会更换。
 
 ## 工作方式
 
@@ -73,14 +73,17 @@
 
 自动上报只是「有人想要这首歌」的信号，不是歌词投稿。请勿把没有歌词文件的请求当作已补全。
 
-## 客户端设置（0.2.3）
+## 客户端设置（0.2.4）
 
 - 总开关「启用自动补全」（默认开，页面顶部独立卡片）
 - 同时写入词幕文件（默认关）
-- 诊断日志（默认关）：写 `files/LyricPatch/logs/lyricpatch.log`，不走 LSPosed 日志
+- 诊断日志（默认关）：写 iles/LyricPatch/logs/lyricpatch.log，不走 LSPosed 日志
+- 运行提示（Toast，默认开）：补全或上报成功时弹出短提示
 - 自动上报缺失歌词（默认关）：仅当官方权重 0 且社区查无结果时，上报数字音乐 ID 与客户端版本
 - 社区源：固定为 GitHub 上本仓库的 `data/{shard}/{id}.json`，设置页只读显示、不再可改
 - 上报地址：默认 `https://lyriccomplete.naayo.workers.dev/report`（已部署的 Worker），留空不上报；填写框仅勾选「自动上报缺失歌词」时展开显示
+
+无论诊断日志是否开启，关键运行事件（`module loaded` / `community hit` / `community miss` / `lyric applied` / `cache persisted` / `report ok`）都会写入 `files/LyricPatch/logs/lyricpatch.log`。
 
 写盘位置（网易云音乐应用外部目录 `Android/data/com.netease.cloudmusic/files/`）：
 
@@ -108,7 +111,7 @@
 .\app\build.ps1
 ```
 
-脚本默认使用 `D:\项目\A-工具` 下的 JDK 与 SDK，可用 `JAVA_HOME` / `ANDROID_SDK_ROOT` 覆盖。产物在 `app/build/lyricpatch-0.2.3.apk`。签名 keystore 与构建产物不入库。
+脚本默认使用 `D:\项目\A-工具` 下的 JDK 与 SDK，可用 `JAVA_HOME` / `ANDROID_SDK_ROOT` 覆盖。产物在 `app/build/lyricpatch-0.2.4.apk`。签名 keystore 与构建产物不入库。
 
 ## 文档
 

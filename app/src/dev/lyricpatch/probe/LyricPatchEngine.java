@@ -49,6 +49,8 @@ final class LyricPatchEngine {
 
     private static final ConcurrentHashMap<Long, LyricsDocument> sPersisted =
             new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, Boolean> sPatchToastShown =
+            new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Long, Integer> sLocalWeights =
             new ConcurrentHashMap<>();
 
@@ -295,7 +297,7 @@ final class LyricPatchEngine {
                 LpLog.debug(ModuleSettings.load(), "refresh o0 failed " + t);
             }
             schedulePersist(document);
-            LpLog.debug(ModuleSettings.load(), "refresh after async fetch id=" + musicId);
+            LpLog.info("refresh after async fetch id=" + musicId);
         } catch (Throwable t) {
             LpLog.error("refreshIfCurrent", t);
         }
@@ -318,6 +320,12 @@ final class LyricPatchEngine {
             return;
         }
         sPersisted.put(id, document);
+        ModuleSettings settings = ModuleSettings.load();
+        LpLog.info("lyric applied id=" + id + " weight=" + document.getWeight()
+                + " lines=" + document.getLineCount());
+        if (sPatchToastShown.putIfAbsent(id, Boolean.TRUE) == null) {
+            LpToast.show(settings, "LyricPatch：歌词已补全（ID " + id + "）");
+        }
         CommunityRepository.get().execute(new Runnable() {
             @Override
             public void run() {
@@ -345,7 +353,7 @@ final class LyricPatchEngine {
             cacheWritten = writeLrcCacheFallback(document);
         }
         if (cacheWritten) {
-            LpLog.debug(settings, "cache persisted id=" + document.getMusicId()
+            LpLog.info("cache persisted id=" + document.getMusicId()
                     + " weight=" + document.getWeight());
         }
         if (settings.writeLyricon) {

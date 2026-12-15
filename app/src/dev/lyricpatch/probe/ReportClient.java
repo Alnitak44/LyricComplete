@@ -62,6 +62,7 @@ final class ReportClient {
             return;
         }
         attempts.put(musicId, now);
+        LpLog.info("report queued id=" + musicId);
         CommunityRepository.get().execute(new Runnable() {
             @Override
             public void run() {
@@ -140,12 +141,13 @@ final class ReportClient {
             drain(connection, code);
             if (code >= 200 && code < 300) {
                 markReported(musicId);
-                LpLog.debug(settings, "report ok id=" + musicId + " code=" + code);
+                LpLog.info("report ok id=" + musicId + " code=" + code);
+                LpToast.show(settings, "LyricPatch：已上报缺失歌词（ID " + musicId + "）");
             } else {
-                LpLog.debug(settings, "report http id=" + musicId + " code=" + code);
+                LpLog.info("report http id=" + musicId + " code=" + code);
             }
         } catch (Throwable t) {
-            LpLog.debug(settings, "report failed id=" + musicId + " " + t);
+            LpLog.error("report failed id=" + musicId, t);
         } finally {
             if (connection != null) {
                 try {
