@@ -199,14 +199,14 @@ final class LyricDataAdapter {
 
     /**
      * Display-only copy of an official weight-0 LyricData with a notice line
-     * prepended to its lrc text. Never persist this copy: its timestamped
-     * notice would make the cache look like a normal scrolling lyric.
+     * added to its lrc text. Never persist this copy: the added notice must
+     * not end up in the cache or change how the official lyric is classified.
      */
     Object buildNoticeCopy(Object source, String notice) throws Exception {
         Object data = dataClass.getDeclaredConstructor().newInstance();
         copyReadableFields(source, data);
         String originalLrc = asString(getLrc.invoke(source));
-        setLrc.invoke(data, LyricsCodec.prependNotice(originalLrc, notice));
+        setLrc.invoke(data, LyricsCodec.prependPlainNotice(originalLrc, notice));
         if (asInt(getLrcVersion.invoke(source)) <= 0) {
             setLrcVersion.invoke(data, 1);
         }

@@ -153,6 +153,25 @@ public final class LyricsCodec {
         return marker + "\n" + body;
     }
 
+    /**
+     * Adds the notice as an ordinary (untimed) text line to unscrolling
+     * lyrics. Unscrolling lyric text carries no time tags at all: adding a
+     * timestamped line would flip the host parser into scrolling mode and
+     * drop every untimed line. So the notice becomes another plain line and
+     * the original text stays intact.
+     */
+    public static String prependPlainNotice(String lrc, String notice) {
+        String body = lrc == null ? "" : lrc;
+        String line = notice == null ? "" : notice;
+        if (line.isEmpty()) {
+            return body;
+        }
+        if (body.isEmpty()) {
+            return line;
+        }
+        return line + "\n" + body;
+    }
+
     private static String shiftZeroStartTimes(String text) {
         if (text == null || text.isEmpty()) {
             return text == null ? "" : text;
