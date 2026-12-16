@@ -7,7 +7,7 @@ import de.robv.android.xposed.XSharedPreferences;
  */
 final class ModuleSettings {
     static final String MODULE_PACKAGE = "dev.lyricpatch.probe";
-    static final String VERSION_NAME = "1.0";
+    static final String VERSION_NAME = "1.1";
 
     final boolean enabled;
     final boolean writeLyricon;
@@ -16,6 +16,7 @@ final class ModuleSettings {
     final boolean autoReport;
     final String workerBaseUrl;
     final String reportUrl;
+    final boolean cloudLibraryEnabled;
     final boolean localLibraryEnabled;
     final String localLibraryMode;
     final String localLibraryDir;
@@ -23,8 +24,8 @@ final class ModuleSettings {
     private ModuleSettings(boolean enabled, boolean writeLyricon,
                            boolean debugLog, boolean toastFeedback,
                            boolean autoReport, String workerBaseUrl,
-                           boolean localLibraryEnabled, String localLibraryMode,
-                           String localLibraryDir) {
+                           boolean cloudLibraryEnabled, boolean localLibraryEnabled,
+                           String localLibraryMode, String localLibraryDir) {
         this.enabled = enabled;
         this.writeLyricon = writeLyricon;
         this.debugLog = debugLog;
@@ -32,6 +33,7 @@ final class ModuleSettings {
         this.autoReport = autoReport;
         this.workerBaseUrl = SettingsKeys.normalizeWorkerBaseOrDefault(workerBaseUrl);
         this.reportUrl = SettingsKeys.reportUrl(this.workerBaseUrl);
+        this.cloudLibraryEnabled = cloudLibraryEnabled;
         this.localLibraryEnabled = localLibraryEnabled;
         this.localLibraryMode = SettingsKeys.normalizeLocalLibraryMode(localLibraryMode);
         this.localLibraryDir = SettingsKeys.normalizeLocalLibraryDir(localLibraryDir);
@@ -57,13 +59,14 @@ final class ModuleSettings {
                     SettingsKeys.migrateAutoReport(
                             savedDomain, legacyReportUrl, autoReport),
                     SettingsKeys.migrateWorkerBase(savedDomain, legacyReportUrl),
+                    prefs.getBoolean(SettingsKeys.KEY_CLOUD_LIBRARY_ENABLED, true),
                     prefs.getBoolean(SettingsKeys.KEY_LOCAL_LIBRARY_ENABLED, true),
                     localMode,
                     localDir);
         } catch (Throwable ignored) {
             return new ModuleSettings(
                     true, false, false, true, false, SettingsKeys.DEFAULT_WORKER_BASE_URL,
-                    true, SettingsKeys.LOCAL_LIBRARY_MODE_MODULE, "");
+                    true, true, SettingsKeys.LOCAL_LIBRARY_MODE_MODULE, "");
         }
     }
 }

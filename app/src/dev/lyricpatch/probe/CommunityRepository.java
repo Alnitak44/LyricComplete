@@ -75,7 +75,7 @@ final class CommunityRepository {
             return;
         }
         ModuleSettings settings = ModuleSettings.load();
-        if (!settings.enabled) {
+        if (!settings.enabled || !hasAnyLibrary(settings)) {
             return;
         }
         if (recentlyFailed(musicId)) {
@@ -94,7 +94,7 @@ final class CommunityRepository {
             return document;
         }
         ModuleSettings settings = ModuleSettings.load();
-        if (!settings.enabled || recentlyFailed(musicId)) {
+        if (!settings.enabled || !hasAnyLibrary(settings) || recentlyFailed(musicId)) {
             return null;
         }
         FutureTask<LyricsDocument> task = start(musicId, settings);
@@ -150,7 +150,7 @@ final class CommunityRepository {
         try {
             LyricsDocument document = readLocal(musicId, settings);
             boolean definitiveMiss = false;
-            if (document == null) {
+            if (document == null && settings.cloudLibraryEnabled) {
                 HttpResult http = readHttp(musicId, settings);
                 document = http.document;
                 definitiveMiss = http.definitiveMiss;
@@ -183,6 +183,10 @@ final class CommunityRepository {
     private boolean recentlyFailed(long musicId) {
         Long when = failures.get(musicId);
         return when != null && System.currentTimeMillis() - when < FAILURE_TTL_MS;
+    }
+
+    private static boolean hasAnyLibrary(ModuleSettings settings) {
+        return settings.cloudLibraryEnabled || settings.localLibraryEnabled;
     }
 
     private LyricsDocument readLocal(long musicId, ModuleSettings settings) {

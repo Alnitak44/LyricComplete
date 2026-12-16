@@ -8,32 +8,25 @@ import android.graphics.RectF;
 import android.os.Build;
 import android.util.AttributeSet;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 
-/**
- * Pill-shaped switch drawn in code so the module APK keeps its no-dependency
- * build. Exposes the same listener contract as {@link android.widget.Switch}
- * for the settings screen.
- */
 public final class ToggleSwitch extends View {
     public interface OnCheckedChangeListener {
         void onCheckedChanged(ToggleSwitch button, boolean isChecked);
     }
 
-    private static final int WIDTH_DP = 52;
-    private static final int HEIGHT_DP = 32;
+    private static final int WIDTH_DP = 50;
+    private static final int HEIGHT_DP = 30;
     private static final int THUMB_DP = 24;
-    private static final int PADDING_DP = 4;
+    private static final int PADDING_DP = 3;
+    private static final int TRACK_OFF = 0xFFCFDAE8;
+    private static final int TRACK_ON = 0xFF2F6FED;
 
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF trackRect = new RectF();
-
-    private final int accentColor;
-    private final int trackOffColor;
-    private final int thumbOnColor;
-    private final int thumbOffColor;
 
     private boolean checked;
     private float position;
@@ -46,10 +39,6 @@ public final class ToggleSwitch extends View {
 
     public ToggleSwitch(Context context, AttributeSet attrs) {
         super(context, attrs);
-        accentColor = 0xFFFF5A4F;
-        trackOffColor = 0xFF2A2E36;
-        thumbOnColor = 0xFFFFFFFF;
-        thumbOffColor = 0xFF8A909B;
         setClickable(true);
         setFocusable(true);
         setOnClickListener(v -> toggle());
@@ -104,11 +93,9 @@ public final class ToggleSwitch extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        int width = dp(WIDTH_DP);
-        int height = dp(HEIGHT_DP);
         setMeasuredDimension(
-                resolveSize(width, widthMeasureSpec),
-                resolveSize(height, heightMeasureSpec));
+                resolveSize(dp(WIDTH_DP), widthMeasureSpec),
+                resolveSize(dp(HEIGHT_DP), heightMeasureSpec));
     }
 
     @Override
@@ -117,7 +104,7 @@ public final class ToggleSwitch extends View {
         int height = getHeight();
         float radius = height / 2f;
         trackRect.set(0f, 0f, width, height);
-        trackPaint.setColor(blend(trackOffColor, accentColor, position));
+        trackPaint.setColor(blend(TRACK_OFF, TRACK_ON, position));
         canvas.drawRoundRect(trackRect, radius, radius, trackPaint);
 
         float thumbRadius = dp(THUMB_DP) / 2f;
@@ -126,10 +113,18 @@ public final class ToggleSwitch extends View {
         float end = width - padding - thumbRadius;
         float centerX = start + (end - start) * position;
         float centerY = height / 2f;
-        thumbPaint.setColor(blend(thumbOffColor, thumbOnColor, position));
-        shadowPaint.setColor(0x40000000);
-        canvas.drawCircle(centerX, centerY + dp(2), thumbRadius, shadowPaint);
+        shadowPaint.setColor(0x240B1C38);
+        canvas.drawCircle(centerX, centerY + dp(1.5f), thumbRadius, shadowPaint);
+        thumbPaint.setColor(0xFFFFFFFF);
         canvas.drawCircle(centerX, centerY, thumbRadius, thumbPaint);
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.setClassName("android.widget.Switch");
+        info.setCheckable(true);
+        info.setChecked(checked);
     }
 
     private static int blend(int from, int to, float fraction) {
@@ -145,7 +140,7 @@ public final class ToggleSwitch extends View {
         return from + (to - from) * fraction;
     }
 
-    private int dp(int value) {
+    private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 }

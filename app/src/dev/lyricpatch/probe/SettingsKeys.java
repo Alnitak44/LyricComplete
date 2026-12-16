@@ -18,6 +18,7 @@ public final class SettingsKeys {
     public static final String KEY_TOAST_FEEDBACK = "toast_feedback";
     public static final String KEY_AUTO_REPORT = "auto_report";
     public static final String KEY_WORKER_DOMAIN = "worker_domain";
+    public static final String KEY_CLOUD_LIBRARY_ENABLED = "cloud_library_enabled";
     public static final String KEY_LOCAL_LIBRARY_ENABLED = "local_library_enabled";
     public static final String KEY_LOCAL_LIBRARY_MODE = "local_library_mode";
     public static final String KEY_LOCAL_LIBRARY_DIR = "local_library_dir";
