@@ -186,7 +186,7 @@ final class CommunityRepository {
     }
 
     private LyricsDocument readLocal(long musicId, ModuleSettings settings) {
-        File file = localCommunityFile(musicId);
+        File file = localCommunityFile(musicId, settings);
         if (file == null || !file.isFile()) {
             return null;
         }
@@ -301,8 +301,22 @@ final class CommunityRepository {
         return new String(output.toByteArray(), StandardCharsets.UTF_8);
     }
 
-    private static File localCommunityFile(long musicId) {
+    private static File localCommunityFile(long musicId, ModuleSettings settings) {
         try {
+            if (settings == null || !settings.localLibraryEnabled) {
+                return null;
+            }
+            if (SettingsKeys.LOCAL_LIBRARY_MODE_CUSTOM.equals(settings.localLibraryMode)) {
+                String directory = settings.localLibraryDir;
+                if (directory == null || directory.isEmpty()) {
+                    return null;
+                }
+                File custom = new File(directory);
+                if (!custom.isAbsolute()) {
+                    return null;
+                }
+                return new File(custom, Long.toString(musicId) + ".lrc");
+            }
             Application application = AndroidAppHelper.currentApplication();
             if (application == null) {
                 return null;

@@ -53,7 +53,6 @@ final class LyricPatchEngine {
     private static volatile Constructor<?> sCommonLyricLineCtor;
     private static volatile boolean sInstalled;
 
-    private static volatile long sCurrentId = -1L;
     private static volatile long sLastInspectedId = Long.MIN_VALUE;
     private static volatile Member sV0Method;
     private static volatile Object sLastState;
@@ -329,7 +328,6 @@ final class LyricPatchEngine {
             return;
         }
         long id = parsed;
-        sCurrentId = id;
         if (sLastInspectedId == id) {
             return;
         }
@@ -419,6 +417,13 @@ final class LyricPatchEngine {
             if (weight != 0 || !sAdapter.isKnownOfficialZero(result)) {
                 return;
             }
+            if (id > 0L) {
+                // Remember the official zero-weight result as soon as the
+                // server/local read produces it. On a first load v0() may not
+                // have run again yet when a fast report callback arrives.
+                sLastOfficialData = result;
+                sLastOfficialDataId = id;
+            }
             long timeout = isMainThread() ? 0L : 2200L;
             LyricsDocument document = CommunityRepository.get().getBlocking(id, timeout);
             if (document == null) {
@@ -494,7 +499,7 @@ final class LyricPatchEngine {
      */
     private static void refreshIfCurrent(long musicId, LyricsDocument document) {
         try {
-            if (sAdapter == null || musicId != sCurrentId || musicId != sLastStateId) {
+            if (sAdapter == null || musicId != sLastStateId) {
                 return;
             }
             Object state = sLastState;
@@ -547,10 +552,10 @@ final class LyricPatchEngine {
     private static void refreshReportedNotice(long musicId) {
         try {
             LpLog.info("report notice refresh id=" + musicId
-                    + " currentId=" + sCurrentId + " stateId=" + sLastStateId
+                    + " stateId=" + sLastStateId
                     + " officialId=" + sLastOfficialDataId
                     + " hasOfficial=" + (sLastOfficialData != null));
-            if (sAdapter == null || musicId != sCurrentId || musicId != sLastStateId) {
+            if (sAdapter == null || musicId != sLastStateId) {
                 return;
             }
             Object source = sLastOfficialData;

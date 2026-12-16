@@ -28,9 +28,11 @@ final class ReportClient {
     }
 
     private static final ReportClient INSTANCE = new ReportClient();
-    private static final long ATTEMPT_TTL_MS = 10 * 60_000L;
-    private static final int HTTP_CONNECT_TIMEOUT_MS = 1500;
-    private static final int HTTP_READ_TIMEOUT_MS = 2500;
+    private static final long ATTEMPT_TTL_MS = 60_000L;
+    private static final int HTTP_CONNECT_TIMEOUT_MS = 3000;
+    private static final int HTTP_READ_TIMEOUT_MS = 8000;
+    private static final int REPORT_ATTEMPTS = 2;
+    private static final long REPORT_RETRY_DELAY_MS = 700L;
 
     private final Set<Long> reported = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<Long, Long> attempts = new ConcurrentHashMap<>();
@@ -123,12 +125,43 @@ final class ReportClient {
     }
 
     private void send(long musicId, String url, ModuleSettings settings) {
+        for (int attempt = 1; attempt <= REPORT_ATTEMPTS; attempt++) {
+            SendResult result = sendOnce(musicId, url, settings, attempt);
+            if (result.success) {
+                onReportSucceeded(musicId, result.code, settings);
+                return;
+            }
+            if (!result.retryable || attempt >= REPORT_ATTEMPTS) {
+                return;
+            }
+            try {
+                Thread.sleep(REPORT_RETRY_DELAY_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static final class SendResult {
+        final boolean success;
+        final boolean retryable;
+        final int code;
+
+        SendResult(boolean success, boolean retryable, int code) {
+            this.success = success;
+            this.retryable = retryable;
+            this.code = code;
+        }
+    }
+
+    private SendResult sendOnce(long musicId, String url, ModuleSettings settings, int attempt) {
         HttpURLConnection connection = null;
         try {
             URL target = new URL(url);
             String protocol = target.getProtocol();
             if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
-                return;
+                return new SendResult(false, false, -1);
             }
             String body = "{\"musicId\":" + musicId
                     + ",\"client\":\"LyricPatch\",\"version\":\""
@@ -152,28 +185,36 @@ final class ReportClient {
             int code = connection.getResponseCode();
             drain(connection, code);
             if (code >= 200 && code < 300) {
-                markReported(musicId);
-                LpLog.info("report ok id=" + musicId + " code=" + code);
-                LpToast.show(settings, "LyricPatch：已上报缺失歌词（ID " + musicId + "）");
-                Listener current = listener;
-                if (current != null) {
-                    try {
-                        current.onReportSucceeded(musicId);
-                    } catch (Throwable t) {
-                        LpLog.error("report listener", t);
-                    }
-                }
-            } else {
-                LpLog.info("report http id=" + musicId + " code=" + code);
+                return new SendResult(true, false, code);
             }
+            LpLog.info("report http id=" + musicId + " code=" + code
+                    + " attempt=" + attempt);
+            boolean retryable = code == 408 || code >= 500;
+            return new SendResult(false, retryable, code);
         } catch (Throwable t) {
-            LpLog.error("report failed id=" + musicId, t);
+            LpLog.info("report attempt failed id=" + musicId + " attempt=" + attempt
+                    + " " + t);
+            return new SendResult(false, true, -1);
         } finally {
             if (connection != null) {
                 try {
                     connection.disconnect();
                 } catch (Throwable ignored) {
                 }
+            }
+        }
+    }
+
+    private void onReportSucceeded(long musicId, int code, ModuleSettings settings) {
+        markReported(musicId);
+        LpLog.info("report ok id=" + musicId + " code=" + code);
+        LpToast.show(settings, "LyricPatch：已上报缺失歌词（ID " + musicId + "）");
+        Listener current = listener;
+        if (current != null) {
+            try {
+                current.onReportSucceeded(musicId);
+            } catch (Throwable t) {
+                LpLog.error("report listener", t);
             }
         }
     }

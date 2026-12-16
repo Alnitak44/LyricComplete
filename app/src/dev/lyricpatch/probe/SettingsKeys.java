@@ -18,6 +18,14 @@ public final class SettingsKeys {
     public static final String KEY_TOAST_FEEDBACK = "toast_feedback";
     public static final String KEY_AUTO_REPORT = "auto_report";
     public static final String KEY_WORKER_DOMAIN = "worker_domain";
+    public static final String KEY_LOCAL_LIBRARY_ENABLED = "local_library_enabled";
+    public static final String KEY_LOCAL_LIBRARY_MODE = "local_library_mode";
+    public static final String KEY_LOCAL_LIBRARY_DIR = "local_library_dir";
+
+    public static final String LOCAL_LIBRARY_MODE_MODULE = "module";
+    public static final String LOCAL_LIBRARY_MODE_CUSTOM = "custom";
+    public static final String MODULE_LIBRARY_PATH =
+            "/storage/emulated/0/Android/data/com.netease.cloudmusic/files/LyricPatch/community";
 
     /** Retained only to migrate installations upgraded from 0.2.16 or older. */
     @Deprecated
@@ -120,6 +128,24 @@ public final class SettingsKeys {
 
     public static String reportUrl(String baseUrl) {
         return normalizeWorkerBaseOrDefault(baseUrl) + "/report";
+    }
+
+    public static String normalizeLocalLibraryMode(String value) {
+        return LOCAL_LIBRARY_MODE_CUSTOM.equals(value)
+                ? LOCAL_LIBRARY_MODE_CUSTOM : LOCAL_LIBRARY_MODE_MODULE;
+    }
+
+    public static String normalizeLocalLibraryDir(String value) {
+        String raw = value == null ? "" : value.trim();
+        if (raw.isEmpty() || !raw.startsWith("/")) {
+            return "";
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            if (Character.isISOControl(raw.charAt(i))) {
+                return "";
+            }
+        }
+        return raw;
     }
 
     private static URI parseHttpUri(String raw) {
