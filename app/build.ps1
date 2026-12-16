@@ -22,7 +22,7 @@ $gen = Join-Path $output 'gen'
 $stubsJar = Join-Path $output 'xposed-api-stubs.jar'
 $aligned = Join-Path $output 'lyricpatch-aligned.apk'
 $unsigned = Join-Path $output 'lyricpatch-unsigned.apk'
-$signed = Join-Path $root 'dist\lyricpatch-1.1.apk'
+$signed = Join-Path $root 'dist\lyricpatch-1.2.apk'
 $keystore = Join-Path $root 'app\signing\probe-debug.keystore'
 
 Remove-Item -LiteralPath $classes, $dexDir, $gen -Recurse -Force -ErrorAction SilentlyContinue
@@ -56,8 +56,8 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed: $LASTEXITCODE" }
     --rename-manifest-package dev.lyricpatch.probe `
     --min-sdk-version 28 `
     --target-sdk-version 36 `
-  --version-code 101 `
-  --version-name 1.1 `
+  --version-code 102 `
+  --version-name 1.2 `
     --auto-add-overlay `
     --java $gen `
     -A (Join-Path $project 'assets') `

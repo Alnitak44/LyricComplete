@@ -191,7 +191,7 @@ public final class SettingsActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(4), dp(4), dp(4), 0);
+        header.setPadding(0, dp(4), 0, 0);
 
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.ic_note);
@@ -208,13 +208,20 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(text("歌词补全", 29, INK, true, -0.01f));
+        titles.addView(text("歌词补全", 29, INK, true, -0.01f),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
         titles.addView(space(3));
-        titles.addView(text("LYRICCOMPLETE", 10.5f, MUTED, true, 0.15f));
+        titles.addView(text("LYRICCOMPLETE", 10.5f, MUTED, true, 0.15f),
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams titlesLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                0,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         titlesLp.leftMargin = dp(14);
+        titlesLp.weight = 1f;
         header.addView(titles, titlesLp);
         return header;
     }
@@ -223,20 +230,28 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = glassCard(true);
         card.setPadding(dp(17), dp(15), dp(15), dp(15));
 
-        card.addView(iconTile(R.drawable.ic_bolt, ACCENT, 0x292F6FED, 42, 14));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        row.addView(iconTile(R.drawable.ic_bolt, ACCENT, 0x292F6FED, 42, 14));
+
         TextView label = text("自动补全", 17.5f, INK, true, 0f);
         LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         labelLp.leftMargin = dp(13);
         labelLp.rightMargin = dp(12);
-        card.addView(label, labelLp);
+        row.addView(label, labelLp);
 
         enabledSwitch = new ToggleSwitch(this);
         enabledSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_ENABLED, true));
         enabledSwitch.setContentDescription("自动补全");
         enabledSwitch.setOnCheckedChangeListener((button, isChecked) -> markDirty());
-        card.addView(enabledSwitch);
-        makeToggleTarget(card, enabledSwitch);
+        row.addView(enabledSwitch);
+        makeToggleTarget(row, enabledSwitch);
+        card.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         return card;
     }
 
@@ -949,7 +964,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "1.1";
+        return "1.2";
     }
 
     private void configureWindow() {
