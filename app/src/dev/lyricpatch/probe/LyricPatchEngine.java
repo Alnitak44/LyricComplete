@@ -1,7 +1,5 @@
 package dev.lyricpatch.probe;
 
-import android.app.Application;
-import android.app.AndroidAppHelper;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.os.Looper;
@@ -10,7 +8,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.Member;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.ref.WeakReference;
@@ -18,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -26,11 +25,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
 import dev.lyricpatch.probe.core.LyricsCodec;
 import dev.lyricpatch.probe.core.LyricsDocument;
+import io.github.libxposed.api.XposedInterface;
+import io.github.libxposed.api.XposedModule;
+import org.json.JSONObject;
 
 /**
  * In-process lyric completion engine.
@@ -54,7 +53,7 @@ final class LyricPatchEngine {
     private static volatile boolean sInstalled;
 
     private static volatile long sLastInspectedId = Long.MIN_VALUE;
-    private static volatile Member sV0Method;
+    private static volatile Method sV0Method;
     private static volatile Object sLastState;
     private static volatile long sLastStateId = -1L;
     private static volatile Object sLastOfficialData;
@@ -139,23 +138,112 @@ final class LyricPatchEngine {
 
         hookMediaSession();
         hookManager();
+        hookCopyRightNotice();
         LpLog.info("engine installed version=" + ModuleSettings.VERSION_NAME);
+    }
+
+    private interface HookAction {
+        void run(HookContext context) throws Throwable;
+    }
+
+    private static final class HookContext {
+        final Method method;
+        final Object thisObject;
+        final Object[] args;
+        Object result;
+        Throwable throwable;
+
+        HookContext(Method method, Object thisObject, List<Object> args) {
+            this.method = method;
+            this.thisObject = thisObject;
+            this.args = args == null ? new Object[0] : args.toArray(new Object[0]);
+        }
+
+        Object getResult() {
+            return result;
+        }
+
+        void setResult(Object value) {
+            result = value;
+            throwable = null;
+        }
+
+        Throwable getThrowable() {
+            return throwable;
+        }
+    }
+
+    private static Method findMethod(Class<?> type, String name, Class<?>... params)
+            throws NoSuchMethodException {
+        Method method = type.getDeclaredMethod(name, params);
+        method.setAccessible(true);
+        return method;
+    }
+
+    /**
+     * Adapts the modern interceptor API to the before/after style used by the
+     * engine. Hook failures are logged and never allowed to crash the host.
+     */
+    private static void hookMethod(Method method, HookAction before, HookAction after) {
+        XposedModule module = LyricPatchEntry.module();
+        if (module == null || method == null) {
+            return;
+        }
+        module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(chain -> {
+                    HookContext context = new HookContext(
+                            method, chain.getThisObject(), chain.getArgs());
+                    if (before != null) {
+                        try {
+                            before.run(context);
+                        } catch (Throwable t) {
+                            LpLog.error("before " + method.getName(), t);
+                        }
+                    }
+                    try {
+                        context.result = chain.proceed(context.args);
+                    } catch (Throwable t) {
+                        context.throwable = t;
+                    }
+                    if (after != null) {
+                        try {
+                            after.run(context);
+                        } catch (Throwable t) {
+                            LpLog.error("after " + method.getName(), t);
+                        }
+                    }
+                    if (context.throwable != null) {
+                        throw context.throwable;
+                    }
+                    return context.result;
+                });
+    }
+
+    private static Object invokeOriginal(Method method, Object thisObject, Object... args)
+            throws Throwable {
+        XposedModule module = LyricPatchEntry.module();
+        if (module == null || method == null) {
+            return null;
+        }
+        try {
+            return module.getInvoker(method)
+                    .setType(XposedInterface.Invoker.Type.ORIGIN)
+                    .invoke(thisObject, args);
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause != null) {
+                throw cause;
+            }
+            throw e;
+        }
     }
 
     private static void hookMediaSession() {
         try {
-            XposedHelpers.findAndHookMethod(
-                    MediaSession.class, "setMetadata", MediaMetadata.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            try {
-                                onMediaMetadata(param.args.length > 0 ? param.args[0] : null);
-                            } catch (Throwable t) {
-                                LpLog.error("onMediaMetadata", t);
-                            }
-                        }
-                    });
+            hookMethod(findMethod(MediaSession.class, "setMetadata", MediaMetadata.class),
+                    null, context -> onMediaMetadata(
+                            context.args.length > 0 ? context.args[0] : null));
         } catch (Throwable t) {
             LpLog.error("hook MediaSession.setMetadata", t);
         }
@@ -163,29 +251,20 @@ final class LyricPatchEngine {
 
     private static void hookManager() {
         try {
-            XposedHelpers.findAndHookMethod(
-                    sManagerClass, "k0", long.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            handleOfficialDataResult(param, "k0");
-                        }
-                    });
+            hookMethod(findMethod(sManagerClass, "k0", long.class),
+                    null, context -> handleOfficialDataResult(context, "k0"));
         } catch (Throwable t) {
             LpLog.error("hook k0", t);
         }
 
         try {
-            XposedHelpers.findAndHookMethod(
-                    sManagerClass, "S", sAdapter.dataClass, boolean.class,
-                    new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
+            hookMethod(findMethod(sManagerClass, "S", sAdapter.dataClass, boolean.class),
+                    context -> {
                         sSInputSnapshot.remove();
                         try {
-                            if (sAdapter != null && param.args != null && param.args.length > 0
-                                    && param.args[0] != null) {
-                                Object input = param.args[0];
+                            if (sAdapter != null && context.args.length > 0
+                                    && context.args[0] != null) {
+                                Object input = context.args[0];
                                 sSInputSnapshot.set(new SInputSnapshot(
                                         input,
                                         sAdapter.getMusicId(input),
@@ -194,26 +273,15 @@ final class LyricPatchEngine {
                         } catch (Throwable ignored) {
                             sSInputSnapshot.remove();
                         }
-                    }
-
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            handleOfficialDataResult(param, "S");
-                        }
-                    });
+                    },
+                    context -> handleOfficialDataResult(context, "S"));
         } catch (Throwable t) {
             LpLog.error("hook S", t);
         }
 
         try {
-            XposedHelpers.findAndHookMethod(
-                    sManagerClass, "v0", sAdapter.dataClass, sStateClass,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            handleLyricInfo(param);
-                        }
-                    });
+            hookMethod(findMethod(sManagerClass, "v0", sAdapter.dataClass, sStateClass),
+                    null, LyricPatchEngine::handleLyricInfo);
         } catch (Throwable t) {
             LpLog.error("hook v0", t);
         }
@@ -227,29 +295,25 @@ final class LyricPatchEngine {
             return;
         }
         try {
-            XposedHelpers.findAndHookMethod(
-                    sManagerClass, "F0", sListenerClass, sMusicInfoClass,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            try {
-                                if (param.args == null || param.args.length < 2
-                                        || param.args[0] == null || param.args[1] == null) {
-                                    return;
-                                }
-                                Object listener = param.args[0];
-                                long id = getMusicIdFromMusicInfo(param.args[1]);
-                                if (id <= 0L) {
-                                    return;
-                                }
-                                addRegisteredListener(id, listener);
-                                captureListenerList(param.thisObject, id);
-                                LpLog.debug(ModuleSettings.load(),
-                                        "registered listener id=" + id
-                                                + " class=" + listener.getClass().getName());
-                            } catch (Throwable t) {
-                                LpLog.error("hook F0", t);
+            hookMethod(findMethod(sManagerClass, "F0", sListenerClass, sMusicInfoClass),
+                    null, context -> {
+                        try {
+                            if (context.args.length < 2
+                                    || context.args[0] == null || context.args[1] == null) {
+                                return;
                             }
+                            Object listener = context.args[0];
+                            long id = getMusicIdFromMusicInfo(context.args[1]);
+                            if (id <= 0L) {
+                                return;
+                            }
+                            addRegisteredListener(id, listener);
+                            captureListenerList(context.thisObject, id);
+                            LpLog.debug(ModuleSettings.load(),
+                                    "registered listener id=" + id
+                                            + " class=" + listener.getClass().getName());
+                        } catch (Throwable t) {
+                            LpLog.error("hook F0", t);
                         }
                     });
         } catch (Throwable t) {
@@ -257,19 +321,14 @@ final class LyricPatchEngine {
         }
 
         try {
-            XposedHelpers.findAndHookMethod(
-                    sManagerClass, "x0", sListenerClass,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            try {
-                                if (param.args != null && param.args.length > 0
-                                        && param.args[0] != null) {
-                                    removeRegisteredListener(param.args[0]);
-                                }
-                            } catch (Throwable t) {
-                                LpLog.error("hook x0", t);
+            hookMethod(findMethod(sManagerClass, "x0", sListenerClass),
+                    null, context -> {
+                        try {
+                            if (context.args.length > 0 && context.args[0] != null) {
+                                removeRegisteredListener(context.args[0]);
                             }
+                        } catch (Throwable t) {
+                            LpLog.error("hook x0", t);
                         }
                     });
         } catch (Throwable t) {
@@ -282,36 +341,31 @@ final class LyricPatchEngine {
             return;
         }
         try {
-            XposedHelpers.findAndHookMethod(
-                    sManagerClass, "B0", sAdapter.dataClass, int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            try {
-                                if (param.args == null || param.args.length < 1
-                                        || param.args[0] == null) {
-                                    return;
-                                }
-                                Object data = param.args[0];
-                                if (!sAdapter.isKnownOfficialZero(data)) {
-                                    return;
-                                }
-                                if (!ModuleSettings.load().enabled) {
-                                    return;
-                                }
-                                long id = sAdapter.getMusicId(data);
-                                LyricsDocument document =
-                                        CommunityRepository.get().cached(id);
-                                if (document == null) {
-                                    return;
-                                }
-                                param.args[0] = sAdapter.buildPatched(document);
-                                LpLog.info("protected B0 write id=" + id);
-                            } catch (Throwable t) {
-                                LpLog.error("B0 write guard", t);
+            hookMethod(findMethod(sManagerClass, "B0", sAdapter.dataClass, int.class),
+                    context -> {
+                        try {
+                            if (context.args.length < 1 || context.args[0] == null) {
+                                return;
                             }
+                            Object data = context.args[0];
+                            if (!sAdapter.isKnownOfficialZero(data)) {
+                                return;
+                            }
+                            if (!ModuleSettings.load().enabled) {
+                                return;
+                            }
+                            long id = sAdapter.getMusicId(data);
+                            LyricsDocument document =
+                                    CommunityRepository.get().cached(id);
+                            if (document == null) {
+                                return;
+                            }
+                            context.args[0] = sAdapter.buildPatched(document);
+                            LpLog.info("protected B0 write id=" + id);
+                        } catch (Throwable t) {
+                            LpLog.error("B0 write guard", t);
                         }
-                    });
+                    }, null);
         } catch (Throwable t) {
             LpLog.error("hook B0", t);
         }
@@ -341,7 +395,7 @@ final class LyricPatchEngine {
         }
     }
 
-    private static void handleOfficialDataResult(XC_MethodHook.MethodHookParam param,
+    private static void handleOfficialDataResult(HookContext param,
                                                  String where) {
         SInputSnapshot snapshot = null;
         if ("S".equals(where)) {
@@ -441,7 +495,7 @@ final class LyricPatchEngine {
         }
     }
 
-    private static void handleLyricInfo(XC_MethodHook.MethodHookParam param) {
+    private static void handleLyricInfo(HookContext param) {
         try {
             if (sAdapter == null || param.args == null || param.args.length < 2) {
                 return;
@@ -474,13 +528,27 @@ final class LyricPatchEngine {
             if (document == null) {
                 CommunityRepository.get().prefetch(id);
                 if (ReportClient.get().wasReported(id)) {
-                    showReportedNotice(param, data, state, id, settings);
+                    String type = sAdapter.getLyricInfoTypeName(data);
+                    if ("Lyric_Version_Not_Update".equals(type)) {
+                        // The host skips setLyric/addCopyRightAndIndex for this
+                        // state. Rebuild the same lyric as Loaded so the header
+                        // hook can add the reported notice without touching
+                        // the lyric body.
+                        Object loaded = sAdapter.buildLoadedCopy(data);
+                        Object info = invokeOriginal(param.method, param.thisObject, loaded, state);
+                        if (info != null) {
+                            param.setResult(info);
+                            reattachListenerList(getManagerInstance(), id);
+                            LpLog.info("report notice via header id=" + id);
+                        }
+                    } else if (!supportsHeaderNotice(data)) {
+                        showReportedNotice(param, data, state, id, settings);
+                    }
                 }
                 return;
             }
             Object patched = sAdapter.buildPatched(document);
-            Object info = XposedBridge.invokeOriginalMethod(
-                    param.method, param.thisObject, new Object[]{patched, state});
+            Object info = invokeOriginal(param.method, param.thisObject, patched, state);
             if (info != null) {
                 param.setResult(info);
                 reattachListenerList(getManagerInstance(), id);
@@ -503,7 +571,7 @@ final class LyricPatchEngine {
                 return;
             }
             Object state = sLastState;
-            Member v0 = sV0Method;
+            Method v0 = sV0Method;
             if (state == null || v0 == null) {
                 return;
             }
@@ -512,8 +580,7 @@ final class LyricPatchEngine {
                 return;
             }
             Object patched = sAdapter.buildPatched(document);
-            Object info = XposedBridge.invokeOriginalMethod(
-                    v0, manager, new Object[]{patched, state});
+            Object info = invokeOriginal(v0, manager, patched, state);
             if (info == null) {
                 return;
             }
@@ -525,29 +592,11 @@ final class LyricPatchEngine {
         }
     }
 
-    /** Adds the "reported, waiting for community" line to a displayed unscrolled lyric. */
-    private static void showReportedNotice(XC_MethodHook.MethodHookParam param,
-                                            Object data, Object state, long id,
-                                            ModuleSettings settings) {
-        try {
-            Object noticed = sAdapter.buildNoticeCopy(data, LyricsCodec.NOTICE_REPORTED);
-            Object info = XposedBridge.invokeOriginalMethod(
-                    param.method, param.thisObject, new Object[]{noticed, state});
-            if (info != null) {
-                boolean adjusted = ensureNoticeLine(info, LyricsCodec.NOTICE_REPORTED);
-                param.setResult(info);
-                LpLog.info("report notice shown id=" + id
-                        + " lines=" + sortLineCount(info)
-                        + " adjusted=" + adjusted);
-            }
-        } catch (Throwable t) {
-            LpLog.error("showReportedNotice", t);
-        }
-    }
-
     /**
      * ReportClient calls this on a worker thread after the report endpoint
-     * accepted the id. Rebuild the current LyricInfo with the notice line.
+     * accepted the id. Rebuild the current LyricInfo from the untouched
+     * official data so the lyric view re-reads it; the notice line itself is
+     * added by the addCopyRightAndIndex hook.
      */
     private static void refreshReportedNotice(long musicId) {
         try {
@@ -569,7 +618,7 @@ final class LyricPatchEngine {
                 return;
             }
             Object state = sLastState;
-            Member v0 = sV0Method;
+            Method v0 = sV0Method;
             if (state == null || v0 == null) {
                 return;
             }
@@ -577,31 +626,313 @@ final class LyricPatchEngine {
             if (manager == null) {
                 return;
             }
-            Object noticed = sAdapter.buildNoticeCopy(source, LyricsCodec.NOTICE_REPORTED);
-            Object info = XposedBridge.invokeOriginalMethod(
-                    v0, manager, new Object[]{noticed, state});
+            Object info;
+            String type = sAdapter.getLyricInfoTypeName(source);
+            if (supportsHeaderNotice(source)) {
+                info = invokeOriginal(v0, manager, source, state);
+            } else if ("Lyric_Version_Not_Update".equals(type)) {
+                Object loaded = sAdapter.buildLoadedCopy(source);
+                info = invokeOriginal(v0, manager, loaded, state);
+            } else {
+                Object noticed = sAdapter.buildNoticeCopy(source, LyricsCodec.NOTICE_REPORTED);
+                info = invokeOriginal(v0, manager, noticed, state);
+                if (info != null) {
+                    ensureNoticeLine(info, LyricsCodec.NOTICE_REPORTED);
+                }
+            }
             if (info == null) {
                 return;
             }
-            boolean adjusted = ensureNoticeLine(info, LyricsCodec.NOTICE_REPORTED);
             publishLyricInfo(manager, info, musicId);
-            LpLog.info("report notice shown after report id=" + musicId
-                    + " lines=" + sortLineCount(info)
-                    + " adjusted=" + adjusted);
+            LpLog.info("report notice refresh after report id=" + musicId
+                    + " lines=" + sortLineCount(info));
         } catch (Throwable t) {
             LpLog.error("refreshReportedNotice", t);
         }
     }
 
     /**
-     * Makes the notice the first line of the rendered list. Unscrolling
-     * lyrics have every line in the 0..MAX time range, so the lyric view
-     * always highlights list index 0: the parser puts its built-in
-     * "该歌词不支持自动滚动" line there and a plain notice stays on index 1,
-     * invisible in single-line lyric areas (歌词栏). After the normal parse
-     * we look for the notice line and move it to index 0; if the parser
-     * dropped it we add it as an untimed CommonLyricLine with the same
-     * 0..MAX range. All original lines stay in the list untouched.
+     * The host draws its own reminder above the lyrics ("歌曲来自我的音乐网盘")
+     * by inserting an untimed CommonLyricLine at index 0 from
+     * LyricInfo.addCopyRightAndIndex(MusicInfo). Reuse that slot for our
+     * notices instead of writing them into the lyric text: after the original
+     * call add one more untimed line for the current song and renumber.
+     */
+    private static void hookCopyRightNotice() {
+        try {
+            hookMethod(findMethod(sLyricInfoClass, "addCopyRightAndIndex", sMusicInfoClass),
+                    null, LyricPatchEngine::afterAddCopyRight);
+        } catch (Throwable t) {
+            LpLog.error("hook addCopyRightAndIndex", t);
+        }
+    }
+
+    private static void afterAddCopyRight(HookContext context) {
+        try {
+            Object info = context.thisObject;
+            if (info == null || sCommonLyricLineClass == null || sCommonLyricLineCtor == null) {
+                return;
+            }
+            if (!ModuleSettings.load().enabled) {
+                return;
+            }
+            long id = getLyricInfoId(info);
+            if (id <= 0L) {
+                return;
+            }
+            String notice = noticeFor(info, id);
+            if (notice == null) {
+                return;
+            }
+            Object raw = context.getResult();
+            if (!(raw instanceof List)) {
+                raw = sLyricInfoClass.getMethod("getSortLines").invoke(info);
+            }
+            if (!(raw instanceof List)) {
+                return;
+            }
+            @SuppressWarnings("unchecked")
+            List<Object> lines = (List<Object>) raw;
+            Method getStart = sCommonLyricLineClass.getMethod("getStartTime");
+            Method getEnd = sCommonLyricLineClass.getMethod("getEndTime");
+            Method getContent = sCommonLyricLineClass.getMethod("getContent");
+            int existingHeader = -1;
+            int existingTextNotice = -1;
+            List<Integer> legacyFixedLines = new ArrayList<>();
+            for (int i = 0; i < lines.size(); i++) {
+                Object line = lines.get(i);
+                if (line == null) {
+                    continue;
+                }
+                Object content = getContent.invoke(line);
+                if (content == null || !content.toString().contains(notice)) {
+                    continue;
+                }
+                Object start = getStart.invoke(line);
+                Object end = getEnd.invoke(line);
+                if (start instanceof Number && end instanceof Number
+                        && ((Number) start).intValue() == 0
+                        && ((Number) end).intValue() < 0) {
+                    existingHeader = i;
+                    break;
+                }
+                if (LyricsCodec.NOTICE_FIXED.equals(notice)) {
+                    legacyFixedLines.add(i);
+                } else {
+                    existingTextNotice = i;
+                }
+            }
+            if (existingHeader >= 0) {
+                LpLog.debug(ModuleSettings.load(),
+                        "notice header already present id=" + id + " text=" + notice);
+                return;
+            }
+            if (existingTextNotice >= 0) {
+                // Fallback notice (no-lyrics/not-collected states) is already
+                // rendered as text; adding a second header would duplicate it.
+                LpLog.debug(ModuleSettings.load(),
+                        "notice text fallback already present id=" + id + " text=" + notice);
+                return;
+            }
+            for (int i = legacyFixedLines.size() - 1; i >= 0; i--) {
+                lines.remove((int) legacyFixedLines.get(i));
+            }
+            if (!legacyFixedLines.isEmpty()) {
+                LpLog.info("notice header removed legacy lyric lines id=" + id
+                        + " count=" + legacyFixedLines.size());
+                cleanupLegacyFixedNotice(info, id, notice);
+            }
+            int at = 0;
+            for (int i = 0; i < lines.size(); i++) {
+                Object line = lines.get(i);
+                if (line == null) {
+                    break;
+                }
+                Object start = getStart.invoke(line);
+                Object end = getEnd.invoke(line);
+                if (start instanceof Number && end instanceof Number
+                        && ((Number) start).intValue() == 0
+                        && ((Number) end).intValue() < 0) {
+                    at = i + 1;
+                } else {
+                    break;
+                }
+            }
+            StringBuilder head = new StringBuilder();
+            for (int i = 0; i < Math.min(4, lines.size()); i++) {
+                Object line = lines.get(i);
+                if (line == null) {
+                    head.append("null; ");
+                    continue;
+                }
+                head.append('[').append(getStart.invoke(line)).append(',')
+                        .append(getEnd.invoke(line)).append("]")
+                        .append(getContent.invoke(line)).append("; ");
+            }
+            LpLog.debug(ModuleSettings.load(),
+                    "notice header head id=" + id + " at=" + at + " lines=" + head);
+            lines.add(at, sCommonLyricLineCtor.newInstance(notice, 0, -1));
+            Method setIndex = sCommonLyricLineClass.getMethod("setIndex", int.class);
+            for (int i = 0; i < lines.size(); i++) {
+                Object line = lines.get(i);
+                if (line != null) {
+                    setIndex.invoke(line, i);
+                }
+            }
+            LpLog.info("notice header shown id=" + id + " text=" + notice + " at=" + at);
+        } catch (Throwable t) {
+            LpLog.error("afterAddCopyRight", t);
+        }
+    }
+
+    /**
+     * Earlier versions wrote "[00:00.00]Fixed by LyricComplete" into the
+     * cached lyric text. Remove that legacy line from the in-memory raw data
+     * and from LrcCache / optional LyriconDownload files so third-party lyric
+     * readers no longer see it.
+     */
+    private static void cleanupLegacyFixedNotice(Object info, long id, String notice) {
+        try {
+            Object rawData = sLyricInfoClass.getMethod("getRawData").invoke(info);
+            if (rawData != null) {
+                String lrc = sAdapter.getLrcText(rawData);
+                String yrc = sAdapter.getYrcText(rawData);
+                String cleanLrc = LyricsCodec.stripNoticeLines(lrc, notice);
+                String cleanYrc = LyricsCodec.stripNoticeLines(yrc, notice);
+                if (!cleanLrc.equals(lrc) || !cleanYrc.equals(yrc)) {
+                    sAdapter.setLrcYrcText(rawData, cleanLrc, cleanYrc);
+                }
+            }
+        } catch (Throwable t) {
+            LpLog.debug(ModuleSettings.load(),
+                    "cleanup legacy memory failed id=" + id + " " + t);
+        }
+        CommunityRepository.get().execute(new Runnable() {
+            @Override
+            public void run() {
+                cleanupLegacyNoticeJsonFile(id, "LrcCache", notice);
+                cleanupLegacyNoticeJsonFile(id, "LyriconDownload", notice);
+            }
+        });
+    }
+
+    private static void cleanupLegacyNoticeJsonFile(long id, String dirName, String notice) {
+        try {
+            File files = AppContext.externalFilesDir();
+            if (files == null) {
+                return;
+            }
+            File file = new File(new File(files, dirName), Long.toString(id));
+            if (!file.isFile()) {
+                return;
+            }
+            String raw = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            JSONObject obj = new JSONObject(raw);
+            boolean changed = false;
+            String lrc = obj.optString("lrc", "");
+            String cleanLrc = LyricsCodec.stripNoticeLines(lrc, notice);
+            if (!cleanLrc.equals(lrc)) {
+                obj.put("lrc", cleanLrc);
+                changed = true;
+            }
+            String yrc = obj.optString("yrc", "");
+            String cleanYrc = LyricsCodec.stripNoticeLines(yrc, notice);
+            if (!cleanYrc.equals(yrc)) {
+                obj.put("yrc", cleanYrc);
+                changed = true;
+            }
+            if (changed && writeAtomic(file, obj.toString())) {
+                LpLog.info("legacy notice cleaned from " + dirName + " id=" + id);
+            }
+        } catch (Throwable t) {
+            LpLog.debug(ModuleSettings.load(),
+                    "cleanup legacy " + dirName + " failed id=" + id + " " + t);
+        }
+    }
+
+    private static long getLyricInfoId(Object info) {
+        try {
+            Object value = sLyricInfoClass.getMethod("getMusicId").invoke(info);
+            return value instanceof Number ? ((Number) value).longValue() : -1L;
+        } catch (Throwable t) {
+            return -1L;
+        }
+    }
+
+    /**
+     * A community-patched LyricData carries the contributor name
+     * "LyricPatch 社区"; v0() passes it to setLyricContributor(), which
+     * prepends the host's localized label ("滚动歌词贡献者：" / "Lyrics
+     * provider："), and the value survives in the LrcCache JSON. Match by
+     * substring so any locale/prefix still works. A reported id lives in
+     * ReportClient's reported.txt.
+     */
+    private static String noticeFor(Object info, long id) {
+        String contributor = null;
+        try {
+            Object value = sLyricInfoClass.getMethod("getLyricContributor").invoke(info);
+            if (value != null) {
+                contributor = value.toString();
+            }
+            if (contributor != null && contributor.contains("LyricPatch 社区")) {
+                return LyricsCodec.NOTICE_FIXED;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (ReportClient.get().wasReported(id)) {
+            try {
+                Object unscrolling = sLyricInfoClass.getMethod("isUnScrolling").invoke(info);
+                if (Boolean.TRUE.equals(unscrolling)) {
+                    return LyricsCodec.NOTICE_REPORTED;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        LpLog.debug(ModuleSettings.load(), "notice none id=" + id
+                + " contributor=" + contributor);
+        return null;
+    }
+
+    /**
+     * Only Lyric_Loaded_Or_Update and Lyric_In_Local reach
+     * LyricView.setLyric() and therefore LyricInfo.addCopyRightAndIndex().
+     * Version_Not_Update is promoted to Loaded before v0 by the caller; the
+     * remaining weight-0 states (no lyrics, not collected) still need the
+     * display-only text notice.
+     */
+    private static boolean supportsHeaderNotice(Object data) {
+        String type = sAdapter.getLyricInfoTypeName(data);
+        boolean supported = "Lyric_Loaded_Or_Update".equals(type) || "Lyric_In_Local".equals(type);
+        LpLog.debug(ModuleSettings.load(), "header notice support id="
+                + sAdapter.getMusicId(data) + " type=" + type + " supported=" + supported);
+        return supported;
+    }
+
+    /** Fallback: adds the "reported, waiting for community" line to a displayed lyric. */
+    private static void showReportedNotice(HookContext param,
+                                            Object data, Object state, long id,
+                                            ModuleSettings settings) {
+        try {
+            Object noticed = sAdapter.buildNoticeCopy(data, LyricsCodec.NOTICE_REPORTED);
+            Object info = invokeOriginal(param.method, param.thisObject, noticed, state);
+            if (info != null) {
+                boolean adjusted = ensureNoticeLine(info, LyricsCodec.NOTICE_REPORTED);
+                param.setResult(info);
+                LpLog.info("report notice shown id=" + id
+                        + " lines=" + sortLineCount(info)
+                        + " adjusted=" + adjusted);
+            }
+        } catch (Throwable t) {
+            LpLog.error("showReportedNotice", t);
+        }
+    }
+
+    /**
+     * Makes a text notice the first line of the rendered list for the states
+     * that cannot use the addCopyRightAndIndex header slot. Unscrolling lyrics
+     * have every line in the 0..MAX time range, so the lyric view always
+     * highlights list index 0: the parser puts its built-in
+     * "该歌词不支持自动滚动" line there and a plain notice stays on index 1.
      */
     private static boolean ensureNoticeLine(Object info, String notice) {
         try {
@@ -657,7 +988,18 @@ final class LyricPatchEngine {
     private static void publishLyricInfo(Object manager, Object info, long musicId) {
         try {
             Method i0 = sManagerClass.getMethod("I0", sLyricInfoClass);
+            Method setMode = sLyricInfoClass.getMethod("setMode", int.class);
+            // I0() keys the LRU cache by (musicId, info.getMode()). The lyric
+            // view looks the entry up with mode 11 (LRC) or 15 (LRC + YRC),
+            // while a freshly built LyricInfo still has mode 0. Store it under
+            // both view keys; otherwise the view keeps hitting the stale
+            // unscrolling entry that was cached before the community lyric
+            // arrived (cold start with an official weight-0 LrcCache).
+            setMode.invoke(info, 11);
             i0.invoke(manager, info);
+            setMode.invoke(info, 15);
+            i0.invoke(manager, info);
+            LpLog.debug(ModuleSettings.load(), "publish lru modes id=" + musicId);
         } catch (Throwable t) {
             LpLog.error("refresh I0", t);
         }
@@ -1024,7 +1366,7 @@ final class LyricPatchEngine {
             Method b0 = sManagerClass.getDeclaredMethod(
                     "B0", sAdapter.dataClass, int.class);
             b0.setAccessible(true);
-            Object result = b0.invoke(null, patched, 2);
+            Object result = invokeOriginal(b0, null, patched, 2);
             return Boolean.TRUE.equals(result);
         } catch (Throwable t) {
             LpLog.debug(ModuleSettings.load(), "B0 persist failed " + t);
@@ -1034,11 +1376,7 @@ final class LyricPatchEngine {
 
     private static boolean writeLrcCacheFallback(LyricsDocument document) {
         try {
-            Application application = AndroidAppHelper.currentApplication();
-            if (application == null) {
-                return false;
-            }
-            File files = application.getExternalFilesDir(null);
+            File files = AppContext.externalFilesDir();
             if (files == null) {
                 return false;
             }
@@ -1053,11 +1391,7 @@ final class LyricPatchEngine {
 
     private static void writeLyriconDownload(LyricsDocument document, ModuleSettings settings) {
         try {
-            Application application = AndroidAppHelper.currentApplication();
-            if (application == null) {
-                return;
-            }
-            File files = application.getExternalFilesDir(null);
+            File files = AppContext.externalFilesDir();
             if (files == null) {
                 return;
             }
@@ -1112,11 +1446,7 @@ final class LyricPatchEngine {
 
     private static int inspectLocalWeight(long musicId) {
         try {
-            Application application = AndroidAppHelper.currentApplication();
-            if (application == null) {
-                return -1;
-            }
-            File files = application.getExternalFilesDir(null);
+            File files = AppContext.externalFilesDir();
             if (files == null) {
                 return -1;
             }

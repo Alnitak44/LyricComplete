@@ -172,6 +172,31 @@ public final class LyricsCodec {
         return line + "\n" + body;
     }
 
+    /**
+     * Removes legacy notice lines that older LyricPatch versions wrote into
+     * the lyric text. Used only when migrating existing LrcCache/Lyricon files
+     * to the header-notice mechanism.
+     */
+    public static String stripNoticeLines(String text, String notice) {
+        if (text == null || text.isEmpty() || notice == null || notice.isEmpty()) {
+            return text == null ? "" : text;
+        }
+        String[] lines = text.split("\\r?\\n", -1);
+        StringBuilder out = new StringBuilder();
+        boolean first = true;
+        for (String line : lines) {
+            if (line.contains(notice)) {
+                continue;
+            }
+            if (!first) {
+                out.append('\n');
+            }
+            out.append(line);
+            first = false;
+        }
+        return out.toString();
+    }
+
     private static String shiftZeroStartTimes(String text) {
         if (text == null || text.isEmpty()) {
             return text == null ? "" : text;

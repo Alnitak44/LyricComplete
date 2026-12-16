@@ -1,8 +1,5 @@
 package dev.lyricpatch.probe;
 
-import android.app.AndroidAppHelper;
-import android.app.Application;
-
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -270,11 +267,7 @@ final class ReportClient {
 
     private static File stateFile() {
         try {
-            Application application = AndroidAppHelper.currentApplication();
-            if (application == null) {
-                return null;
-            }
-            File files = application.getExternalFilesDir(null);
+            File files = AppContext.externalFilesDir();
             if (files == null) {
                 return null;
             }

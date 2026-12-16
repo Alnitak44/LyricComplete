@@ -199,8 +199,9 @@ final class LyricDataAdapter {
 
     /**
      * Display-only copy of an official weight-0 LyricData with a notice line
-     * added to its lrc text. Never persist this copy: the added notice must
-     * not end up in the cache or change how the official lyric is classified.
+     * added to its lrc text. Used only for lyric states whose view path does
+     * not call LyricInfo.addCopyRightAndIndex (no lyrics / not collected /
+     * version not updated), where the header notice slot is unavailable.
      */
     Object buildNoticeCopy(Object source, String notice) throws Exception {
         Object data = dataClass.getDeclaredConstructor().newInstance();
@@ -212,6 +213,44 @@ final class LyricDataAdapter {
         }
         setLyricInfoType.invoke(data, loadedOrUpdate);
         return data;
+    }
+
+    /**
+     * Copy a LyricData and force it to Lyric_Loaded_Or_Update without touching
+     * the lyric text. Used when the host marks an already cached lyric as
+     * Lyric_Version_Not_Update: LyricView skips setLyric/addCopyRightAndIndex
+     * for that state, so the header slot would never run.
+     */
+    Object buildLoadedCopy(Object source) throws Exception {
+        Object data = dataClass.getDeclaredConstructor().newInstance();
+        copyReadableFields(source, data);
+        if (asInt(getLrcVersion.invoke(source)) <= 0
+                && !asString(getLrc.invoke(source)).isEmpty()) {
+            setLrcVersion.invoke(data, 1);
+        }
+        setLyricInfoType.invoke(data, loadedOrUpdate);
+        return data;
+    }
+
+    String getLrcText(Object data) {
+        try {
+            return asString(getLrc.invoke(data));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    String getYrcText(Object data) {
+        try {
+            return asString(getYrc.invoke(data));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    void setLrcYrcText(Object data, String lrc, String yrc) throws Exception {
+        setLrc.invoke(data, lrc == null ? "" : lrc);
+        setYrc.invoke(data, yrc == null ? "" : yrc);
     }
 
     private void copyReadableFields(Object source, Object target) {

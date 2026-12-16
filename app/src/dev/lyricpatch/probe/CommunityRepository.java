@@ -1,8 +1,5 @@
 package dev.lyricpatch.probe;
 
-import android.app.AndroidAppHelper;
-import android.app.Application;
-
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -156,7 +153,6 @@ final class CommunityRepository {
                 definitiveMiss = http.definitiveMiss;
             }
             if (document != null) {
-                document = LyricsCodec.withFixedNotice(document);
                 cache.put(musicId, document);
                 failures.remove(musicId);
                 Listener current = listener;
@@ -321,11 +317,7 @@ final class CommunityRepository {
                 }
                 return new File(custom, Long.toString(musicId) + ".lrc");
             }
-            Application application = AndroidAppHelper.currentApplication();
-            if (application == null) {
-                return null;
-            }
-            File files = application.getExternalFilesDir(null);
+            File files = AppContext.externalFilesDir();
             if (files == null) {
                 return null;
             }

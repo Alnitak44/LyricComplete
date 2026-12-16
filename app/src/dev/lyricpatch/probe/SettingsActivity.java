@@ -106,7 +106,7 @@ public final class SettingsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureWindow();
-        makePrefsWorldReadable();
+        RemoteSettingsSync.register(this);
 
         SharedPreferences prefs = getSharedPreferences(SettingsKeys.PREFS_NAME, Context.MODE_PRIVATE);
 
@@ -901,7 +901,7 @@ public final class SettingsActivity extends Activity {
         editor.remove(SettingsKeys.KEY_REPORT_URL);
         boolean saved = editor.commit();
         if (saved) {
-            makePrefsWorldReadable();
+            RemoteSettingsSync.syncNow(this);
         }
 
         if (finalizeFields) {
@@ -930,63 +930,6 @@ public final class SettingsActivity extends Activity {
         return saved && !invalidDomain && !invalidDir;
     }
 
-    private void makePrefsWorldReadable() {
-        try {
-            SharedPreferences prefs =
-                    getSharedPreferences(SettingsKeys.PREFS_NAME, Context.MODE_PRIVATE);
-            java.io.File file = null;
-            try {
-                java.lang.reflect.Field field = prefs.getClass().getDeclaredField("mFile");
-                field.setAccessible(true);
-                Object value = field.get(prefs);
-                if (value instanceof java.io.File) {
-                    file = (java.io.File) value;
-                }
-            } catch (Throwable ignored) {
-                for (java.lang.reflect.Field field : prefs.getClass().getDeclaredFields()) {
-                    if (field.getType() == java.io.File.class) {
-                        field.setAccessible(true);
-                        Object value = field.get(prefs);
-                        if (value instanceof java.io.File) {
-                            file = (java.io.File) value;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (file != null) {
-                file.setReadable(true, false);
-                java.io.File dir = file.getParentFile();
-                if (dir != null) {
-                    dir.setReadable(true, false);
-                    dir.setExecutable(true, false);
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        try {
-            java.io.File direct = new java.io.File(
-                    new java.io.File(getApplicationInfo().dataDir, "shared_prefs"),
-                    SettingsKeys.PREFS_NAME + ".xml");
-            if (direct.isFile()) {
-                direct.setReadable(true, false);
-                java.io.File dir = direct.getParentFile();
-                if (dir != null) {
-                    dir.setReadable(true, false);
-                    dir.setExecutable(true, false);
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        try {
-            Class<?> cls = Class.forName("de.robv.android.xposed.XSharedPreferences");
-            Object prefs = cls.getConstructor(String.class, String.class)
-                    .newInstance(getPackageName(), SettingsKeys.PREFS_NAME);
-            cls.getMethod("makeWorldReadable").invoke(prefs);
-        } catch (Throwable ignored) {
-        }
-    }
-
     private String versionName() {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -995,7 +938,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "1.3";
+        return "1.4";
     }
 
     private void configureWindow() {

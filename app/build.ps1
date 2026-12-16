@@ -17,30 +17,40 @@ $keytool = Join-Path $javaHome 'bin\keytool.exe'
 $output = Join-Path $root 'build'
 $classes = Join-Path $output 'classes'
 $dexDir = Join-Path $output 'dex'
-$stubs = Join-Path $output 'stubs'
 $gen = Join-Path $output 'gen'
-$stubsJar = Join-Path $output 'xposed-api-stubs.jar'
+$libDir = Join-Path $output 'libxposed'
+$libVersion = '102.0.0'
 $aligned = Join-Path $output 'lyricpatch-aligned.apk'
 $unsigned = Join-Path $output 'lyricpatch-unsigned.apk'
-$signed = Join-Path $root 'dist\lyricpatch-1.3.apk'
+$signed = Join-Path $root 'dist\lyricpatch-1.4.apk'
 $keystore = Join-Path $root 'app\signing\probe-debug.keystore'
+$metaRoot = Join-Path $project 'resources'
 
 Remove-Item -LiteralPath $classes, $dexDir, $gen -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $stubs -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $classes, $dexDir, $stubs, $gen, (Split-Path -Parent $signed), (Split-Path -Parent $keystore) | Out-Null
+New-Item -ItemType Directory -Force -Path $classes, $dexDir, $gen, $libDir, (Split-Path -Parent $signed), (Split-Path -Parent $keystore) | Out-Null
 
-& $javac `
-    -encoding UTF-8 `
-    -source 17 `
-    -target 17 `
-    -Xlint:-options `
-    -classpath $androidJar `
-    -d $stubs `
-    (Get-ChildItem -LiteralPath (Join-Path $project 'src\stubs') -Recurse -Filter '*.java' |
-        Select-Object -ExpandProperty FullName)
-if ($LASTEXITCODE -ne 0) { throw "stub javac failed: $LASTEXITCODE" }
+function Get-LibXposedJar([string]$artifact, [string]$jarName) {
+    $target = Join-Path $libDir $jarName
+    if (Test-Path -LiteralPath $target) {
+        return $target
+    }
+    $aar = Join-Path $libDir "$artifact-$libVersion.aar"
+    $zip = Join-Path $libDir "$artifact-$libVersion.zip"
+    $extract = Join-Path $libDir "$artifact-extract"
+    $url = "https://repo1.maven.org/maven2/io/github/libxposed/$artifact/$libVersion/$artifact-$libVersion.aar"
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $aar
+    Copy-Item -LiteralPath $aar -Destination $zip -Force
+    if (Test-Path -LiteralPath $extract) {
+        Remove-Item -LiteralPath $extract -Recurse -Force
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+    Copy-Item -LiteralPath (Join-Path $extract 'classes.jar') -Destination $target -Force
+    return $target
+}
 
-& $jar cf $stubsJar -C $stubs .
+$apiJar = Get-LibXposedJar 'api' 'api-classes.jar'
+$serviceJar = Get-LibXposedJar 'service' 'service-classes.jar'
+$interfaceJar = Get-LibXposedJar 'interface' 'interface-classes.jar'
 
 $aapt2 = Join-Path $buildTools 'aapt2.exe'
 
@@ -56,19 +66,16 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed: $LASTEXITCODE" }
     --rename-manifest-package dev.lyricpatch.probe `
     --min-sdk-version 28 `
     --target-sdk-version 36 `
-  --version-code 103 `
-  --version-name 1.3 `
+  --version-code 104 `
+  --version-name 1.4 `
     --auto-add-overlay `
     --java $gen `
-    -A (Join-Path $project 'assets') `
     -R (Join-Path $output 'compiled.zip') `
     -o $unsigned
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }
 
-$stubRoot = (Resolve-Path -LiteralPath (Join-Path $project 'src\stubs')).Path
 $sources = @(
     Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -Filter '*.java' |
-        Where-Object { -not $_.FullName.StartsWith($stubRoot + [IO.Path]::DirectorySeparatorChar) } |
         Select-Object -ExpandProperty FullName
     Get-ChildItem -LiteralPath $gen -Recurse -Filter '*.java' |
         Select-Object -ExpandProperty FullName
@@ -79,7 +86,7 @@ $sources = @(
     -source 17 `
     -target 17 `
     -Xlint:-options `
-    -classpath "$androidJar;$stubsJar" `
+    -classpath "$androidJar;$apiJar;$serviceJar;$interfaceJar" `
     -d $classes `
     $sources
 if ($LASTEXITCODE -ne 0) { throw "module javac failed: $LASTEXITCODE" }
@@ -93,12 +100,13 @@ $moduleClasses = @(
     --release `
     --min-api 28 `
     --lib $androidJar `
-    --lib $stubsJar `
+    --lib $apiJar `
     --output $dexDir `
-    $moduleClasses
+    $moduleClasses $serviceJar $interfaceJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed: $LASTEXITCODE" }
 
 & $jar uf $unsigned -C $dexDir classes.dex
+& $jar uf $unsigned -C $metaRoot .
 
 & (Join-Path $buildTools 'zipalign.exe') -f -p 4 $unsigned $aligned
 

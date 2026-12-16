@@ -1,14 +1,12 @@
 package dev.lyricpatch.probe;
 
-import android.app.AndroidAppHelper;
 import android.app.Application;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Toast;
 
 /**
- * Short, user-visible feedback from inside the host process. The host app's
- * application context is available through AndroidAppHelper; all toasts are
+ * Short, user-visible feedback from inside the host process. All toasts are
  * posted to the main looper because hooks run on arbitrary threads.
  */
 final class LpToast {
@@ -22,7 +20,7 @@ final class LpToast {
             return;
         }
         try {
-            final Application application = AndroidAppHelper.currentApplication();
+            final Application application = AppContext.currentApplication();
             if (application == null) {
                 return;
             }

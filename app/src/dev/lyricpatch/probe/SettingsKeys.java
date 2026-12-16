@@ -4,11 +4,11 @@ import java.net.URI;
 import java.util.Locale;
 
 /**
- * SharedPreference keys shared by the settings activity and the Xposed module.
+ * SharedPreference keys shared by the settings activity and the module.
  *
- * The activity writes these through its own Context. The module reads the same
- * file through XSharedPreferences, so the file name and key names must stay
- * stable.
+ * The activity keeps the editable copy in its own Context and mirrors it to
+ * libxposed remote preferences; the hooked process reads that same group.
+ * The group and key names must stay stable.
  */
 public final class SettingsKeys {
     public static final String PREFS_NAME = "settings";

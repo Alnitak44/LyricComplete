@@ -1,7 +1,5 @@
 package dev.lyricpatch.probe;
 
-import android.app.AndroidAppHelper;
-import android.app.Application;
 import android.os.Environment;
 
 import java.io.File;
@@ -10,8 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
-
-import de.robv.android.xposed.XposedBridge;
 
 /**
  * File log under the host app's external files dir:
@@ -47,8 +43,7 @@ final class LpLog {
 
     private static File logFile() {
         try {
-            Application app = AndroidAppHelper.currentApplication();
-            File files = app == null ? null : app.getExternalFilesDir(null);
+            File files = AppContext.externalFilesDir();
             if (files == null) {
                 File storage = Environment.getExternalStorageDirectory();
                 if (storage != null) {
@@ -93,7 +88,7 @@ final class LpLog {
             }
         } catch (Throwable t) {
             try {
-                XposedBridge.log(TAG + line);
+                LyricPatchEntry.log(android.util.Log.WARN, TAG + line);
             } catch (Throwable ignored) {
             }
         }

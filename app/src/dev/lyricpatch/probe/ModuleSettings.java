@@ -1,13 +1,13 @@
 package dev.lyricpatch.probe;
 
-import de.robv.android.xposed.XSharedPreferences;
+import android.content.SharedPreferences;
 
 /**
  * Read-only settings snapshot for code running inside the target process.
  */
 final class ModuleSettings {
     static final String MODULE_PACKAGE = "dev.lyricpatch.probe";
-    static final String VERSION_NAME = "1.3";
+    static final String VERSION_NAME = "1.4";
 
     final boolean enabled;
     final boolean writeLyricon;
@@ -41,11 +41,12 @@ final class ModuleSettings {
 
     static ModuleSettings load() {
         try {
-            XSharedPreferences prefs = new XSharedPreferences(
-                    MODULE_PACKAGE, SettingsKeys.PREFS_NAME);
-            prefs.reload();
-            String savedDomain = prefs.getString(SettingsKeys.KEY_WORKER_DOMAIN, null);
-            String legacyReportUrl = prefs.getString(SettingsKeys.KEY_REPORT_URL, null);
+            SharedPreferences prefs = LyricPatchEntry.remotePrefs();
+            if (prefs == null) {
+                return defaults();
+            }
+            String savedDomain = prefs.getString(SettingsKeys.KEY_WORKER_DOMAIN, "");
+            String legacyReportUrl = prefs.getString(SettingsKeys.KEY_REPORT_URL, "");
             boolean autoReport = prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false);
             String localMode = prefs.getString(
                     SettingsKeys.KEY_LOCAL_LIBRARY_MODE,
@@ -64,9 +65,13 @@ final class ModuleSettings {
                     localMode,
                     localDir);
         } catch (Throwable ignored) {
-            return new ModuleSettings(
-                    true, false, false, true, false, SettingsKeys.DEFAULT_WORKER_BASE_URL,
-                    true, true, SettingsKeys.LOCAL_LIBRARY_MODE_MODULE, "");
+            return defaults();
         }
+    }
+
+    private static ModuleSettings defaults() {
+        return new ModuleSettings(
+                true, false, false, true, false, SettingsKeys.DEFAULT_WORKER_BASE_URL,
+                true, true, SettingsKeys.LOCAL_LIBRARY_MODE_MODULE, "");
     }
 }
