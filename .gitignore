@@ -6,6 +6,8 @@
 /app/signing/
 /archive/
 /secrets/
+/private/
+/worker/
 *.apk
 *.idsig
 *.keystore
