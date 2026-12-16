@@ -16,6 +16,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.transition.AutoTransition;
@@ -80,7 +82,6 @@ public final class SettingsActivity extends Activity {
     private ToggleSwitch localLibrarySwitch;
     private EditText workerDomainEdit;
     private EditText localDirEdit;
-    private TextView dirtyHint;
     private TextView workerTestButton;
     private TextView workerTestStatus;
     private TextView localModeModuleButton;
@@ -98,6 +99,8 @@ public final class SettingsActivity extends Activity {
     private int updateCheckGeneration;
     private UpdateChecker.Result updateResult;
     private boolean suppressUiEvents;
+    private final Handler saveHandler = new Handler(Looper.getMainLooper());
+    private final Runnable autoSaveRunnable = () -> persistSettings(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -158,33 +161,24 @@ public final class SettingsActivity extends Activity {
         content.addView(buildUpdateCard());
         content.addView(space(24));
 
-        dirtyHint = text("未保存", 12, WARN, true, 0f);
-        dirtyHint.setPadding(dp(12), dp(5), dp(12), dp(5));
-        dirtyHint.setBackground(rounded(0x24F59E0B, 14, 0x36F59E0B, 1));
-        dirtyHint.setVisibility(View.GONE);
-        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        hintLp.gravity = Gravity.CENTER_HORIZONTAL;
-        hintLp.bottomMargin = dp(10);
-        content.addView(dirtyHint, hintLp);
-
-        TextView save = primaryButton("保存设置");
-        save.setOnClickListener(v -> saveSettings());
-        content.addView(save, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
-        content.addView(space(10));
-
-        TextView lsposed = secondaryButton("打开 LSPosed");
-        lsposed.setOnClickListener(v -> openLsposed());
-        content.addView(lsposed, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 30) {
             scroll.post(scroll::requestApplyInsets);
         }
         checkForUpdates(false);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveHandler.removeCallbacks(autoSaveRunnable);
+        persistSettings(true);
+    }
+
+    @Override
+    protected void onDestroy() {
+        saveHandler.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     private LinearLayout buildHeader() {
@@ -246,7 +240,7 @@ public final class SettingsActivity extends Activity {
         enabledSwitch = new ToggleSwitch(this);
         enabledSwitch.setChecked(prefs.getBoolean(SettingsKeys.KEY_ENABLED, true));
         enabledSwitch.setContentDescription("自动补全");
-        enabledSwitch.setOnCheckedChangeListener((button, isChecked) -> markDirty());
+        enabledSwitch.setOnCheckedChangeListener((button, isChecked) -> saveImmediately());
         row.addView(enabledSwitch);
         makeToggleTarget(row, enabledSwitch);
         card.addView(row, new LinearLayout.LayoutParams(
@@ -293,14 +287,20 @@ public final class SettingsActivity extends Activity {
                 prefs.getString(SettingsKeys.KEY_REPORT_URL, null));
         workerDomainEdit = inputField(
                 SettingsKeys.displayWorkerDomain(currentBase),
-                SettingsKeys.DEFAULT_WORKER_HOST,
+                SettingsKeys.DEFAULT_WORKER_BASE_URL,
                 InputType.TYPE_TEXT_VARIATION_URI);
         workerDomainEdit.addTextChangedListener(new SimpleWatcher(() -> {
             if (!suppressUiEvents) {
-                markDirty();
+                workerDomainEdit.setError(null);
                 resetWorkerTestStatus();
+                scheduleAutoSave();
             }
         }));
+        workerDomainEdit.setOnFocusChangeListener((view, hasFocus) -> {
+            if (!hasFocus) {
+                finishEditing();
+            }
+        });
         cloudBody.addView(workerDomainEdit);
 
         LinearLayout testRow = new LinearLayout(this);
@@ -347,7 +347,7 @@ public final class SettingsActivity extends Activity {
                 prefs.getString(SettingsKeys.KEY_REPORT_URL, null),
                 prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false)));
         reportSwitch.setContentDescription("自动上报");
-        reportSwitch.setOnCheckedChangeListener((button, isChecked) -> markDirty());
+        reportSwitch.setOnCheckedChangeListener((button, isChecked) -> saveImmediately());
         reportRow.addView(reportSwitch);
         makeToggleTarget(reportRow, reportSwitch);
         cloudBody.addView(reportRow);
@@ -358,7 +358,7 @@ public final class SettingsActivity extends Activity {
             if (!isChecked) {
                 resetWorkerTestStatus();
             }
-            markDirty();
+            saveImmediately();
         });
         return card;
     }
@@ -430,7 +430,15 @@ public final class SettingsActivity extends Activity {
                 prefs.getString(SettingsKeys.KEY_LOCAL_LIBRARY_DIR, ""),
                 "/storage/emulated/0/LyricPatch/community",
                 InputType.TYPE_TEXT_VARIATION_URI);
-        localDirEdit.addTextChangedListener(new SimpleWatcher(this::markDirty));
+        localDirEdit.addTextChangedListener(new SimpleWatcher(() -> {
+            localDirEdit.setError(null);
+            scheduleAutoSave();
+        }));
+        localDirEdit.setOnFocusChangeListener((view, hasFocus) -> {
+            if (!hasFocus) {
+                finishEditing();
+            }
+        });
         localCustomGroup.addView(localDirEdit);
         LinearLayout.LayoutParams customGroupLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -450,7 +458,7 @@ public final class SettingsActivity extends Activity {
         localBody.setVisibility(localOn ? View.VISIBLE : View.GONE);
         localLibrarySwitch.setOnCheckedChangeListener((button, isChecked) -> {
             setExpanded(localBody, isChecked, true);
-            markDirty();
+            saveImmediately();
         });
         return card;
     }
@@ -495,7 +503,7 @@ public final class SettingsActivity extends Activity {
         ToggleSwitch control = new ToggleSwitch(this);
         control.setChecked(checked);
         control.setContentDescription(title);
-        control.setOnCheckedChangeListener((button, isChecked) -> markDirty());
+        control.setOnCheckedChangeListener((button, isChecked) -> saveImmediately());
         row.addView(control);
         makeToggleTarget(row, control);
         parent.addView(row, new LinearLayout.LayoutParams(
@@ -567,9 +575,12 @@ public final class SettingsActivity extends Activity {
             return;
         }
         if (animate && body.getParent() instanceof ViewGroup) {
+            ViewGroup card = (ViewGroup) body.getParent();
+            ViewGroup transitionRoot = card.getParent() instanceof ViewGroup
+                    ? (ViewGroup) card.getParent() : card;
             AutoTransition transition = new AutoTransition();
-            transition.setDuration(220L);
-            TransitionManager.beginDelayedTransition((ViewGroup) body.getParent(), transition);
+            transition.setDuration(240L);
+            TransitionManager.beginDelayedTransition(transitionRoot, transition);
         }
         body.setVisibility(expanded ? View.VISIBLE : View.GONE);
     }
@@ -577,7 +588,7 @@ public final class SettingsActivity extends Activity {
     private void selectLocalLibraryMode(String mode) {
         localLibraryMode = SettingsKeys.normalizeLocalLibraryMode(mode);
         applyLocalLibraryMode();
-        markDirty();
+        saveImmediately();
     }
 
     private void applyLocalLibraryMode() {
@@ -639,8 +650,18 @@ public final class SettingsActivity extends Activity {
         final String base = SettingsKeys.normalizeWorkerBase(entered);
         if (base == null) {
             setWorkerTestStatus("地址格式无效", ERROR);
+            workerDomainEdit.setError("地址格式无效");
             return;
         }
+        String shown = SettingsKeys.displayWorkerDomain(base);
+        if (!shown.equals(workerDomainEdit.getText().toString())) {
+            suppressUiEvents = true;
+            workerDomainEdit.setText(shown);
+            workerDomainEdit.setSelection(shown.length());
+            suppressUiEvents = false;
+        }
+        workerDomainEdit.setError(null);
+        saveImmediately();
 
         workerTestRunning = true;
         final int generation = ++workerTestGeneration;
@@ -820,42 +841,51 @@ public final class SettingsActivity extends Activity {
         return detail.length() > 80 ? detail.substring(0, 80) + "…" : detail;
     }
 
-    private void markDirty() {
-        if (dirtyHint == null) {
+    private void scheduleAutoSave() {
+        if (suppressUiEvents) {
             return;
         }
-        if (dirtyHint.getVisibility() != View.VISIBLE) {
-            dirtyHint.setVisibility(View.VISIBLE);
-            dirtyHint.setAlpha(0f);
-            dirtyHint.animate().alpha(1f).setDuration(160L).start();
-        }
+        saveHandler.removeCallbacks(autoSaveRunnable);
+        saveHandler.postDelayed(autoSaveRunnable, 400L);
     }
 
-    private void saveSettings() {
+    private void saveImmediately() {
+        if (suppressUiEvents) {
+            return;
+        }
+        saveHandler.removeCallbacks(autoSaveRunnable);
+        persistSettings(false);
+    }
+
+    private void finishEditing() {
+        saveHandler.removeCallbacks(autoSaveRunnable);
+        persistSettings(true);
+    }
+
+    private boolean persistSettings(boolean finalizeFields) {
+        SharedPreferences prefs = getSharedPreferences(
+                SettingsKeys.PREFS_NAME, Context.MODE_PRIVATE);
+
         String enteredDomain = workerDomainEdit.getText().toString().trim();
         String workerBase = SettingsKeys.normalizeWorkerBase(enteredDomain);
         boolean invalidDomain = workerBase == null;
         if (invalidDomain) {
-            workerBase = SettingsKeys.DEFAULT_WORKER_BASE_URL;
+            workerBase = SettingsKeys.migrateWorkerBase(
+                    prefs.getString(SettingsKeys.KEY_WORKER_DOMAIN, null),
+                    prefs.getString(SettingsKeys.KEY_REPORT_URL, null));
         }
 
-        String localDir = localDirEdit.getText().toString().trim();
-        if (localLibrarySwitch.isChecked()
-                && SettingsKeys.LOCAL_LIBRARY_MODE_CUSTOM.equals(localLibraryMode)) {
-            if (localDir.isEmpty()) {
-                Toast.makeText(this, "请填写自定义歌词目录", Toast.LENGTH_SHORT).show();
-                localDirEdit.requestFocus();
-                return;
-            }
-            if (!localDir.startsWith("/")) {
-                Toast.makeText(this, "自定义歌词目录需为绝对路径", Toast.LENGTH_SHORT).show();
-                localDirEdit.requestFocus();
-                return;
-            }
+        boolean customActive = localLibrarySwitch.isChecked()
+                && SettingsKeys.LOCAL_LIBRARY_MODE_CUSTOM.equals(localLibraryMode);
+        String enteredDir = localDirEdit.getText().toString().trim();
+        String localDir = SettingsKeys.normalizeLocalLibraryDir(enteredDir);
+        boolean invalidDir = customActive && localDir.isEmpty();
+        if (invalidDir) {
+            localDir = SettingsKeys.normalizeLocalLibraryDir(
+                    prefs.getString(SettingsKeys.KEY_LOCAL_LIBRARY_DIR, ""));
         }
 
-        SharedPreferences.Editor editor = getSharedPreferences(
-                SettingsKeys.PREFS_NAME, Context.MODE_PRIVATE).edit();
+        SharedPreferences.Editor editor = prefs.edit();
         editor.putBoolean(SettingsKeys.KEY_ENABLED, enabledSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_WRITE_LYRICON, lyriconSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_DEBUG_LOG, debugSwitch.isChecked());
@@ -869,21 +899,35 @@ public final class SettingsActivity extends Activity {
         editor.putString(SettingsKeys.KEY_LOCAL_LIBRARY_DIR, localDir);
         editor.putString(SettingsKeys.KEY_WORKER_DOMAIN, workerBase);
         editor.remove(SettingsKeys.KEY_REPORT_URL);
-        editor.commit();
+        boolean saved = editor.commit();
+        if (saved) {
+            makePrefsWorldReadable();
+        }
 
-        suppressUiEvents = true;
-        String shown = SettingsKeys.displayWorkerDomain(workerBase);
-        workerDomainEdit.setText(shown);
-        workerDomainEdit.setSelection(shown.length());
-        suppressUiEvents = false;
-        resetWorkerTestStatus();
-        makePrefsWorldReadable();
-        dirtyHint.animate().cancel();
-        dirtyHint.setAlpha(1f);
-        dirtyHint.setVisibility(View.GONE);
-        Toast.makeText(this,
-                invalidDomain ? "域名格式无效，已恢复默认并保存" : "已保存，重新打开网易云后生效",
-                Toast.LENGTH_SHORT).show();
+        if (finalizeFields) {
+            String shown = SettingsKeys.displayWorkerDomain(workerBase);
+            if (!shown.equals(workerDomainEdit.getText().toString())) {
+                suppressUiEvents = true;
+                workerDomainEdit.setText(shown);
+                workerDomainEdit.setSelection(shown.length());
+                suppressUiEvents = false;
+            }
+            workerDomainEdit.setError(invalidDomain ? "地址格式无效，已恢复上次设置" : null);
+
+            if (invalidDir) {
+                localDirEdit.setError("请输入绝对路径");
+            } else {
+                localDirEdit.setError(null);
+                if (!localDir.isEmpty()
+                        && !localDir.equals(localDirEdit.getText().toString())) {
+                    suppressUiEvents = true;
+                    localDirEdit.setText(localDir);
+                    localDirEdit.setSelection(localDir.length());
+                    suppressUiEvents = false;
+                }
+            }
+        }
+        return saved && !invalidDomain && !invalidDir;
     }
 
     private void makePrefsWorldReadable() {
@@ -943,19 +987,6 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    private void openLsposed() {
-        try {
-            Intent intent = getPackageManager().getLaunchIntentForPackage("org.lsposed.manager");
-            if (intent == null) {
-                Toast.makeText(this, "未找到 LSPosed 管理器", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            startActivity(intent);
-        } catch (Exception e) {
-            Toast.makeText(this, "未找到 LSPosed 管理器", Toast.LENGTH_SHORT).show();
-        }
-    }
-
     private String versionName() {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -964,7 +995,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "1.2";
+        return "1.3";
     }
 
     private void configureWindow() {
@@ -1057,32 +1088,6 @@ public final class SettingsActivity extends Activity {
         button.setFocusable(true);
         button.setBackground(rippleBackground(
                 0x242F6FED, rounded(ACCENT_SOFT, 19, 0x382F6FED, 1), 19));
-        return button;
-    }
-
-    private TextView primaryButton(String label) {
-        TextView button = text(label, 16.5f, 0xFFFFFFFF, true, 0f);
-        button.setGravity(Gravity.CENTER);
-        button.setClickable(true);
-        button.setFocusable(true);
-        GradientDrawable fill = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF4C8DF8, 0xFF2F6FED});
-        fill.setCornerRadius(dp(27));
-        fill.setStroke(dp(1), 0x40FFFFFF);
-        button.setBackground(rippleBackground(0x55FFFFFF, fill, 27));
-        button.setElevation(dp(4));
-        return button;
-    }
-
-    private TextView secondaryButton(String label) {
-        TextView button = text(label, 14.5f, INK_SOFT, true, 0f);
-        button.setGravity(Gravity.CENTER);
-        button.setClickable(true);
-        button.setFocusable(true);
-        button.setBackground(rippleBackground(
-                0x1F2F6FED, rounded(0x99FFFFFF, 24, 0xCCFFFFFF, 1), 24));
-        button.setElevation(dp(1));
         return button;
     }
 

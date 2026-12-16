@@ -44,7 +44,7 @@ public final class SettingsKeys {
      * the fixed Worker endpoints. Returns null for an invalid value.
      */
     public static String normalizeWorkerBase(String value) {
-        String raw = value == null ? "" : value.trim();
+        String raw = cleanWorkerInput(value);
         if (raw.isEmpty()) {
             return DEFAULT_WORKER_BASE_URL;
         }
@@ -118,9 +118,7 @@ public final class SettingsKeys {
     }
 
     public static String displayWorkerDomain(String baseUrl) {
-        String base = normalizeWorkerBaseOrDefault(baseUrl);
-        String prefix = "https://";
-        return base.startsWith(prefix) ? base.substring(prefix.length()) : base;
+        return normalizeWorkerBaseOrDefault(baseUrl);
     }
 
     public static String lyricsUrl(String baseUrl, long musicId) {
@@ -159,19 +157,18 @@ public final class SettingsKeys {
                 return null;
             }
         }
-        String normalized = raw;
-        String lower = normalized.toLowerCase(Locale.ROOT);
-        if (lower.contains("://")) {
-            if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-                return null;
-            }
-        } else if (normalized.startsWith("//")) {
-            normalized = "https:" + normalized;
+        String normalized;
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("//")) {
+            normalized = "https:" + raw;
+        } else if (lower.startsWith("https:")) {
+            normalized = "https://" + stripLeadingSlashes(raw.substring(6));
+        } else if (lower.startsWith("http:")) {
+            normalized = "http://" + stripLeadingSlashes(raw.substring(5));
+        } else if (lower.contains("://")) {
+            return null;
         } else {
-            if (lower.startsWith("http:") || lower.startsWith("https:")) {
-                return null;
-            }
-            normalized = "https://" + normalized;
+            normalized = "https://" + raw;
         }
         try {
             URI uri = new URI(normalized);
@@ -191,6 +188,54 @@ public final class SettingsKeys {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static String cleanWorkerInput(String value) {
+        if (value == null) {
+            return "";
+        }
+        String s = value.replace("\uFEFF", "")
+                .replace("\u200B", "")
+                .replace("\u200C", "")
+                .replace("\u200D", "")
+                .replace("\u2060", "")
+                .replace('\u00A0', ' ')
+                .trim();
+        while (s.length() >= 2) {
+            char first = s.charAt(0);
+            char last = s.charAt(s.length() - 1);
+            boolean wrapped = (first == '"' && last == '"')
+                    || (first == '\'' && last == '\'')
+                    || (first == '<' && last == '>')
+                    || (first == '“' && last == '”')
+                    || (first == '「' && last == '」');
+            if (!wrapped) {
+                break;
+            }
+            s = s.substring(1, s.length() - 1).trim();
+        }
+        s = s.replace('：', ':')
+                .replace('／', '/')
+                .replace('．', '.')
+                .replace('。', '.')
+                .replaceAll("\\s*:\\s*/\\s*/\\s*", "://");
+        while (!s.isEmpty()) {
+            char last = s.charAt(s.length() - 1);
+            if (last == ',' || last == '，' || last == ';' || last == '；') {
+                s = s.substring(0, s.length() - 1).trim();
+            } else {
+                break;
+            }
+        }
+        return s;
+    }
+
+    private static String stripLeadingSlashes(String value) {
+        int index = 0;
+        while (index < value.length() && value.charAt(index) == '/') {
+            index++;
+        }
+        return value.substring(index);
     }
 
     private static String normalizedHost(URI uri) {

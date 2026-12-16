@@ -7,7 +7,7 @@ import de.robv.android.xposed.XSharedPreferences;
  */
 final class ModuleSettings {
     static final String MODULE_PACKAGE = "dev.lyricpatch.probe";
-    static final String VERSION_NAME = "1.2";
+    static final String VERSION_NAME = "1.3";
 
     final boolean enabled;
     final boolean writeLyricon;
