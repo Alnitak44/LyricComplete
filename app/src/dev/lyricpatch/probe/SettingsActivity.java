@@ -89,6 +89,7 @@ public final class SettingsActivity extends Activity {
     private TextView updateButton;
     private TextView updateStatus;
     private LinearLayout cloudBody;
+    private LinearLayout reportRow;
     private LinearLayout localBody;
     private LinearLayout localModuleGroup;
     private LinearLayout localCustomGroup;
@@ -112,10 +113,6 @@ public final class SettingsActivity extends Activity {
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BASE_BG);
-        root.addView(new MicaBackdropView(this),
-                new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -324,40 +321,13 @@ public final class SettingsActivity extends Activity {
         testRowLp.topMargin = dp(10);
         cloudBody.addView(testRow, testRowLp);
 
-        View divider = new View(this);
-        divider.setBackgroundColor(DIVIDER);
-        LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        dividerLp.topMargin = dp(14);
-        dividerLp.bottomMargin = dp(2);
-        cloudBody.addView(divider, dividerLp);
-
-        LinearLayout reportRow = new LinearLayout(this);
-        reportRow.setOrientation(LinearLayout.HORIZONTAL);
-        reportRow.setGravity(Gravity.CENTER_VERTICAL);
-        reportRow.setMinimumHeight(dp(44));
-        reportRow.setPadding(0, dp(6), 0, 0);
-        TextView reportLabel = text("自动上报", 15.5f, INK, false, 0f);
-        reportRow.addView(reportLabel, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        reportSwitch = new ToggleSwitch(this);
-        reportSwitch.setChecked(SettingsKeys.migrateAutoReport(
-                prefs.getString(SettingsKeys.KEY_WORKER_DOMAIN, null),
-                prefs.getString(SettingsKeys.KEY_REPORT_URL, null),
-                prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false)));
-        reportSwitch.setContentDescription("自动上报");
-        reportSwitch.setOnCheckedChangeListener((button, isChecked) -> saveImmediately());
-        reportRow.addView(reportSwitch);
-        makeToggleTarget(reportRow, reportSwitch);
-        cloudBody.addView(reportRow);
-
         cloudBody.setVisibility(cloudOn ? View.VISIBLE : View.GONE);
         cloudLibrarySwitch.setOnCheckedChangeListener((button, isChecked) -> {
             setExpanded(cloudBody, isChecked, true);
             if (!isChecked) {
                 resetWorkerTestStatus();
             }
+            applyReportOptionState(isChecked, isChecked);
             saveImmediately();
         });
         return card;
@@ -467,10 +437,25 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = glassCard(false);
         card.setPadding(0, dp(4), 0, dp(4));
 
+        boolean cloudOn = prefs.getBoolean(SettingsKeys.KEY_CLOUD_LIBRARY_ENABLED, true);
+        boolean autoReport = SettingsKeys.migrateAutoReport(
+                prefs.getString(SettingsKeys.KEY_WORKER_DOMAIN, null),
+                prefs.getString(SettingsKeys.KEY_REPORT_URL, null),
+                prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false));
+        if (!cloudOn) {
+            autoReport = false;
+        }
+        reportSwitch = addFeatureRow(card, R.drawable.ic_report,
+                "上报无轴歌词",
+                autoReport,
+                ACCENT, ACCENT_SOFT, false);
+        reportRow = (LinearLayout) reportSwitch.getParent();
+        applyReportOptionState(cloudOn, false);
+
         lyriconSwitch = addFeatureRow(card, R.drawable.ic_lyricon,
                 "同时写入词幕文件",
                 prefs.getBoolean(SettingsKeys.KEY_WRITE_LYRICON, false),
-                TEAL, TEAL_TILE, false);
+                TEAL, TEAL_TILE, true);
         toastSwitch = addFeatureRow(card, R.drawable.ic_toast,
                 "运行提示",
                 prefs.getBoolean(SettingsKeys.KEY_TOAST_FEEDBACK, true),
@@ -480,6 +465,24 @@ public final class SettingsActivity extends Activity {
                 prefs.getBoolean(SettingsKeys.KEY_DEBUG_LOG, false),
                 VIOLET, VIOLET_TILE, true);
         return card;
+    }
+
+    private void applyReportOptionState(boolean cloudOn, boolean autoEnable) {
+        if (reportRow != null) {
+            reportRow.setEnabled(cloudOn);
+            reportRow.setAlpha(cloudOn ? 1f : 0.42f);
+        }
+        if (reportSwitch == null) {
+            return;
+        }
+        reportSwitch.setEnabled(cloudOn);
+        if (!cloudOn) {
+            if (reportSwitch.isChecked()) {
+                reportSwitch.setChecked(false, true);
+            }
+        } else if (autoEnable && !reportSwitch.isChecked()) {
+            reportSwitch.setChecked(true, true);
+        }
     }
 
     private ToggleSwitch addFeatureRow(LinearLayout parent, int iconRes, String title,
@@ -548,6 +551,16 @@ public final class SettingsActivity extends Activity {
         });
         row.addView(updateButton);
 
+        TextView githubButton = smallButton("GitHub");
+        githubButton.setContentDescription("打开 GitHub 仓库");
+        githubButton.setOnClickListener(v ->
+                openExternalUrl(UpdateChecker.REPOSITORY_URL, "无法打开 GitHub"));
+        LinearLayout.LayoutParams githubLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        githubLp.leftMargin = dp(8);
+        row.addView(githubButton, githubLp);
+
         updateStatus = text("", 12.5f, MUTED, false, 0f);
         updateStatus.setMaxLines(2);
         updateStatus.setVisibility(View.GONE);
@@ -566,7 +579,11 @@ public final class SettingsActivity extends Activity {
     private void makeToggleTarget(View target, ToggleSwitch control) {
         target.setClickable(true);
         target.setFocusable(true);
-        target.setOnClickListener(v -> control.toggle());
+        target.setOnClickListener(v -> {
+            if (control.isEnabled()) {
+                control.toggle();
+            }
+        });
         target.setForeground(rippleOnly(0x142F6FED, 20));
     }
 
@@ -807,14 +824,18 @@ public final class SettingsActivity extends Activity {
     }
 
     private void openUpdateUrl(String url) {
+        openExternalUrl(url, "没有可用的下载链接");
+    }
+
+    private void openExternalUrl(String url, String errorMessage) {
         if (url == null || !url.startsWith("https://")) {
-            Toast.makeText(this, "没有可用的下载链接", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, errorMessage, Toast.LENGTH_SHORT).show();
             return;
         }
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
         } catch (Exception e) {
-            Toast.makeText(this, "无法打开下载链接", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, errorMessage, Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -889,7 +910,8 @@ public final class SettingsActivity extends Activity {
         editor.putBoolean(SettingsKeys.KEY_ENABLED, enabledSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_WRITE_LYRICON, lyriconSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_DEBUG_LOG, debugSwitch.isChecked());
-        editor.putBoolean(SettingsKeys.KEY_AUTO_REPORT, reportSwitch.isChecked());
+        editor.putBoolean(SettingsKeys.KEY_AUTO_REPORT,
+                cloudLibrarySwitch.isChecked() && reportSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_TOAST_FEEDBACK, toastSwitch.isChecked());
         editor.putBoolean(SettingsKeys.KEY_CLOUD_LIBRARY_ENABLED,
                 cloudLibrarySwitch.isChecked());
@@ -938,7 +960,7 @@ public final class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "1.4";
+        return "1.5";
     }
 
     private void configureWindow() {

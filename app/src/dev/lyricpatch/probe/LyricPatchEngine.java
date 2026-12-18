@@ -48,26 +48,53 @@ final class LyricPatchEngine {
     private static volatile Class<?> sMusicInfoClass;
     private static volatile Class<?> sStateClass;
     private static volatile Class<?> sLyricInfoClass;
+    private static volatile Method sParseLyricMethod;
     private static volatile Class<?> sCommonLyricLineClass;
     private static volatile Constructor<?> sCommonLyricLineCtor;
     private static volatile boolean sInstalled;
 
     private static volatile long sLastInspectedId = Long.MIN_VALUE;
-    private static volatile Method sV0Method;
-    private static volatile Object sLastState;
+    private static volatile long sCurrentPlaybackId = -1L;
+    /** Fallback only when MediaSession metadata has not been observed yet. */
     private static volatile long sLastStateId = -1L;
-    private static volatile Object sLastOfficialData;
-    private static volatile long sLastOfficialDataId = -1L;
     /** Runtime listener map field; its obfuscated name changes between host builds. */
     private static volatile Field sListenerMapField;
-    /** Snapshot of the current listener list, taken before the host removes it. */
-    private static volatile Object sLastListenerList;
-    private static volatile long sLastListenerListId = -1L;
+
+    /**
+     * Per-song parse state and listener snapshot. Preloading song B must never
+     * overwrite the state needed to refresh the currently playing song A.
+     */
+    private static final class PlaybackSnapshot {
+        final long musicId;
+        volatile Object state;
+        volatile Method v0Method;
+        volatile Object officialData;
+        volatile Object listenerList;
+
+        PlaybackSnapshot(long musicId) {
+            this.musicId = musicId;
+        }
+    }
+
+    private static final ConcurrentHashMap<Long, PlaybackSnapshot> sPlaybackById =
+            new ConcurrentHashMap<>();
+    private static final int MAX_PLAYBACK_SNAPSHOTS = 8;
 
     private static final ConcurrentHashMap<Long, LyricsDocument> sPersisted =
             new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Long, Boolean> sPatchToastShown =
             new ConcurrentHashMap<>();
+    /**
+     * Last community LyricInfo known to contain a usable timeline. The host
+     * may finish an older official request after the community refresh and
+     * publish that stale unscrolling result again; this map lets o0() guard
+     * against the rollback.
+     */
+    private static final ConcurrentHashMap<Long, Object> sCommunityInfoById =
+            new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, Object> sOfficialScrollableById =
+            new ConcurrentHashMap<>();
+    private static final int MAX_COMMUNITY_INFO_IDS = 8;
     /**
      * Mirrors the host's weak listener lifecycle. Entries are rebuilt only when
      * a late result needs to notify listeners that the host already removed.
@@ -87,6 +114,16 @@ final class LyricPatchEngine {
             this.input = input;
             this.id = id;
             this.weight = weight;
+        }
+    }
+
+    private static final class RepairResult {
+        final Object info;
+        final LyricsDocument document;
+
+        RepairResult(Object info, LyricsDocument document) {
+            this.info = info;
+            this.document = document;
         }
     }
 
@@ -115,6 +152,16 @@ final class LyricPatchEngine {
             return;
         }
         try {
+            Class<?> parserClass = Class.forName(
+                    "com.netease.cloudmusic.module.lyric.y", false, loader);
+            Method parser = parserClass.getDeclaredMethod(
+                    "G", String.class, long.class, boolean.class, boolean.class);
+            parser.setAccessible(true);
+            sParseLyricMethod = parser;
+        } catch (Throwable t) {
+            LpLog.error("init lyric parser", t);
+        }
+        try {
             sCommonLyricLineClass = Class.forName(
                     "com.netease.cloudmusic.meta.CommonLyricLine", false, loader);
             sCommonLyricLineCtor = sCommonLyricLineClass.getConstructor(
@@ -138,6 +185,8 @@ final class LyricPatchEngine {
 
         hookMediaSession();
         hookManager();
+        hookPublishGuard();
+        hookLruWriteGuard();
         hookCopyRightNotice();
         LpLog.info("engine installed version=" + ModuleSettings.VERSION_NAME);
     }
@@ -290,6 +339,159 @@ final class LyricPatchEngine {
         hookCacheWriteGuard();
     }
 
+    private static void hookPublishGuard() {
+        try {
+            Method o0 = findMethod(sManagerClass, "o0",
+                    sLyricInfoClass, boolean.class);
+            hookMethod(o0, LyricPatchEngine::beforePublishLyricInfo, null);
+        } catch (Throwable t) {
+            LpLog.error("hook o0", t);
+        }
+    }
+
+    /**
+     * AsyncTaskC1126e writes a newly parsed LyricInfo straight into the LRU
+     * before o0() notifies views. Hook every inner-class method with that
+     * exact (LyricInfo, e$d) signature so a late official unscrolling result
+     * cannot overwrite a community / newer official result in the cache.
+     * The method name is obfuscated, so match by parameter types only.
+     */
+    private static void hookLruWriteGuard() {
+        int hooked = 0;
+        try {
+            for (Class<?> inner : sManagerClass.getDeclaredClasses()) {
+                for (Method method : inner.getDeclaredMethods()) {
+                    if (Modifier.isAbstract(method.getModifiers())
+                            || Modifier.isStatic(method.getModifiers())
+                            || method.getParameterCount() != 2
+                            || method.getParameterTypes()[0] != sLyricInfoClass
+                            || method.getParameterTypes()[1] != sStateClass) {
+                        continue;
+                    }
+                    try {
+                        method.setAccessible(true);
+                        hookMethod(method, LyricPatchEngine::beforeLruWrite, null);
+                        hooked++;
+                    } catch (Throwable t) {
+                        LpLog.error("hook LRU write method " + method.getName(), t);
+                    }
+                }
+            }
+            LpLog.info("LRU write guard hooks=" + hooked);
+        } catch (Throwable t) {
+            LpLog.error("hook LRU write guard", t);
+        }
+    }
+
+    private static void beforeLruWrite(HookContext context) {
+        try {
+            if (context.args.length < 1 || context.args[0] == null) {
+                return;
+            }
+            Object incoming = context.args[0];
+            long id = getLyricInfoId(incoming);
+            if (id <= 0L) {
+                return;
+            }
+            Object preferred = preferredLyricInfo(id, incoming);
+            if (preferred == null || preferred == incoming) {
+                return;
+            }
+            context.args[0] = preferred;
+            LpLog.info("blocked stale LRU write id=" + id
+                    + " incoming=" + describeLyricInfo(incoming)
+                    + " replacement=" + describeLyricInfo(preferred));
+        } catch (Throwable t) {
+            LpLog.error("beforeLruWrite", t);
+        }
+    }
+
+    /**
+     * A community refresh and the host's original async load can race. If
+     * the original load finishes later with the official unscrolling object,
+     * replace it before o0() fans it out to every lyric view/listener.
+     */
+    private static void beforePublishLyricInfo(HookContext context) {
+        try {
+            if (context.args.length < 1 || context.args[0] == null) {
+                return;
+            }
+            Object incoming = context.args[0];
+            long id = getLyricInfoId(incoming);
+            if (id <= 0L) {
+                return;
+            }
+            Object preferred = preferredLyricInfo(id, incoming);
+            if (preferred == null || preferred == incoming) {
+                return;
+            }
+            context.args[0] = preferred;
+            rewriteLyricCache(context.thisObject, preferred, id);
+            LpLog.info("blocked stale lyric publish id=" + id
+                    + " incoming=" + describeLyricInfo(incoming)
+                    + " replacement=" + describeLyricInfo(preferred));
+        } catch (Throwable t) {
+            LpLog.error("beforePublishLyricInfo", t);
+        }
+    }
+
+    /**
+     * Official line-timed / word-timed lyrics win over community lyrics.
+     * Otherwise a usable community result wins over an official unscrolling
+     * result. The returned object is always safe to deliver and cache.
+     */
+    private static Object preferredLyricInfo(long id, Object incoming) {
+        Object official = sOfficialScrollableById.get(id);
+        if (!isCommunityInfo(incoming) && isScrollableInfo(incoming)) {
+            sCommunityInfoById.remove(id);
+            rememberOfficialScrollable(id, incoming);
+            return incoming;
+        }
+        if (official != null) {
+            return official;
+        }
+        if (isUsableCommunityInfo(incoming)) {
+            rememberCommunityInfo(id, incoming);
+            return incoming;
+        }
+        Object community = sCommunityInfoById.get(id);
+        if (isUsableCommunityInfo(community)) {
+            return community;
+        }
+        return incoming;
+    }
+
+    private static PlaybackSnapshot snapshotFor(long musicId) {
+        PlaybackSnapshot created = new PlaybackSnapshot(musicId);
+        PlaybackSnapshot existing = sPlaybackById.putIfAbsent(musicId, created);
+        PlaybackSnapshot snapshot = existing != null ? existing : created;
+        prunePlaybackSnapshots(musicId);
+        return snapshot;
+    }
+
+    private static void prunePlaybackSnapshots(long currentId) {
+        int overflow = sPlaybackById.size() - MAX_PLAYBACK_SNAPSHOTS;
+        if (overflow <= 0) {
+            return;
+        }
+        for (Long id : sPlaybackById.keySet()) {
+            if (id != currentId && id != sCurrentPlaybackId) {
+                sPlaybackById.remove(id);
+                if (--overflow <= 0) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private static boolean isCurrentPlayback(long musicId) {
+        long current = sCurrentPlaybackId;
+        if (current > 0L) {
+            return current == musicId;
+        }
+        return sLastStateId == musicId;
+    }
+
     private static void hookListenerRegistration() {
         if (sListenerClass == null || sMusicInfoClass == null) {
             return;
@@ -308,7 +510,8 @@ final class LyricPatchEngine {
                                 return;
                             }
                             addRegisteredListener(id, listener);
-                            captureListenerList(context.thisObject, id);
+                            captureListenerList(
+                                    context.thisObject, id, snapshotFor(id));
                             LpLog.debug(ModuleSettings.load(),
                                     "registered listener id=" + id
                                             + " class=" + listener.getClass().getName());
@@ -379,9 +582,13 @@ final class LyricPatchEngine {
         String mediaId = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
         Long parsed = parseMusicId(mediaId);
         if (parsed == null) {
+            if (mediaId != null && !mediaId.isEmpty()) {
+                sCurrentPlaybackId = -1L;
+            }
             return;
         }
         long id = parsed;
+        sCurrentPlaybackId = id;
         if (sLastInspectedId == id) {
             return;
         }
@@ -475,8 +682,7 @@ final class LyricPatchEngine {
                 // Remember the official zero-weight result as soon as the
                 // server/local read produces it. On a first load v0() may not
                 // have run again yet when a fast report callback arrives.
-                sLastOfficialData = result;
-                sLastOfficialDataId = id;
+                snapshotFor(id).officialData = result;
             }
             long timeout = isMainThread() ? 0L : 2200L;
             LyricsDocument document = CommunityRepository.get().getBlocking(id, timeout);
@@ -506,18 +712,65 @@ final class LyricPatchEngine {
                 return;
             }
             long id = sAdapter.getMusicId(data);
+            PlaybackSnapshot snapshot = null;
             if (id > 0L) {
-                sLastState = state;
+                snapshot = snapshotFor(id);
+                snapshot.state = state;
+                snapshot.v0Method = param.method;
                 sLastStateId = id;
-                sV0Method = param.method;
-                captureListenerList(param.thisObject, id);
+                captureListenerList(param.thisObject, id, snapshot);
             }
-            if (sAdapter.weightOf(data) != 0 || !sAdapter.isKnownOfficialZero(data)) {
+            if (id > 0L && sAdapter.isCommunityData(data)) {
+                Object official = sOfficialScrollableById.get(id);
+                if (official != null) {
+                    param.setResult(official);
+                    LpLog.info("kept official scrollable lyric in v0 id=" + id
+                            + " " + describeLyricInfo(official));
+                    return;
+                }
+                Object info = param.getResult();
+                RepairResult repaired = repairCommunityInfo(
+                        param.thisObject, param.method, state, data, info, id, null);
+                info = repaired.info;
+                if (info != null) {
+                    param.setResult(info);
+                }
+                if (isUsableCommunityInfo(info)) {
+                    rememberCommunityInfo(id, info);
+                    if (repaired.document != null) {
+                        schedulePersist(repaired.document);
+                    }
+                }
+                LpLog.info("community v0 id=" + id
+                        + " weight=" + sAdapter.weightOf(data)
+                        + " " + describeLyricInfo(info));
+                return;
+            }
+            Object parsedInfo = param.getResult();
+            int officialWeight = sAdapter.weightOf(data);
+            if (id > 0L && !sAdapter.isCommunityData(data)
+                    && officialWeight >= 1) {
+                if (isScrollableInfo(parsedInfo)) {
+                    rememberOfficialScrollable(id, parsedInfo);
+                } else {
+                    // A bad official YRC can make v0 return an unscrolling
+                    // object even though the same LyricData has a valid LRC.
+                    // Keep official priority and repair the parser result
+                    // from that LRC instead of querying community.
+                    String officialLrc = stripLegacyNotices(
+                            sAdapter.getLrcText(data));
+                    if (forceHostParse(parsedInfo, officialLrc, id)) {
+                        rememberOfficialScrollable(id, parsedInfo);
+                        LpLog.info("repaired official parser id=" + id
+                                + " " + describeLyricInfo(parsedInfo));
+                    }
+                }
+            }
+            if (officialWeight != 0 || !sAdapter.isKnownOfficialZero(data)) {
                 return;
             }
             if (id > 0L) {
-                sLastOfficialData = data;
-                sLastOfficialDataId = id;
+                snapshotFor(id).officialData = data;
             }
             ModuleSettings settings = ModuleSettings.load();
             if (!settings.enabled) {
@@ -547,17 +800,344 @@ final class LyricPatchEngine {
                 }
                 return;
             }
+            Object fallbackInfo = param.getResult();
             Object patched = sAdapter.buildPatched(document);
             Object info = invokeOriginal(param.method, param.thisObject, patched, state);
-            if (info != null) {
+            RepairResult repaired = repairCommunityInfo(
+                    param.thisObject, param.method, state, patched, info, id, document);
+            info = repaired.info;
+            if (isUsableCommunityInfo(info)) {
                 param.setResult(info);
+                rememberCommunityInfo(id, info);
+                schedulePersist(repaired.document == null
+                        ? document : repaired.document);
                 reattachListenerList(getManagerInstance(), id);
-                LpLog.debug(settings, "patched v0 id=" + id
-                        + " communityWeight=" + document.getWeight());
-                schedulePersist(document);
+                LpLog.info("patched v0 id=" + id
+                        + " communityWeight=" + document.getWeight()
+                        + " " + describeLyricInfo(info));
+            } else {
+                param.setResult(fallbackInfo);
+                reattachListenerList(getManagerInstance(), id);
+                LpLog.info("community v0 rejected; kept official id=" + id
+                        + " " + describeLyricInfo(fallbackInfo));
             }
         } catch (Throwable t) {
             LpLog.error("handleLyricInfo", t);
+        }
+    }
+
+    /**
+     * The host parser is authoritative for what the lyric views can render.
+     * A community payload can still arrive with a bad YRC sidecar or an old
+     * cache row whose contributor is ours while the parsed list is empty.
+     * In that case retry from the plain LRC, then fall back to the host's own
+     * LRC parser so the view receives a real timeline.
+     */
+    private static RepairResult repairCommunityInfo(Object manager, Method v0,
+                                                    Object state, Object data,
+                                                    Object info, long id,
+                                                    LyricsDocument knownDocument) {
+        if (info == null) {
+            LpLog.info("community v0 returned null id=" + id);
+            return new RepairResult(null, knownDocument);
+        }
+        LyricsDocument document = knownDocument != null
+                ? knownDocument : CommunityRepository.get().cached(id);
+        if (isUsableCommunityInfo(info)) {
+            return new RepairResult(info, document);
+        }
+        removeLegacyNoticeLines(info, id);
+        LpLog.info("community v0 needs repair id=" + id
+                + " " + describeLyricInfo(info));
+        Object candidate = info;
+        LyricsDocument effectiveDocument = document;
+        String cleanLrc = document == null ? "" : document.getLrc();
+        if (!cleanLrc.isEmpty()) {
+            try {
+                Object lrcOnly = sAdapter.buildPatchedLrcOnly(document);
+                Object retry = invokeOriginal(v0, manager, lrcOnly, state);
+                if (retry != null) {
+                    candidate = retry;
+                }
+                if (isUsableCommunityInfo(candidate)) {
+                    effectiveDocument = document.withoutYrc();
+                    LpLog.info("community v0 repaired via lrc-only id=" + id
+                            + " " + describeLyricInfo(candidate));
+                    return new RepairResult(candidate, effectiveDocument);
+                }
+                LpLog.info("community v0 lrc-only still unusable id=" + id
+                        + " " + describeLyricInfo(candidate));
+            } catch (Throwable t) {
+                LpLog.error("repair community v0", t);
+            }
+        }
+        String rawLrc = sAdapter.getLrcText(data);
+        String sanitizedRaw = stripLegacyNotices(rawLrc);
+        if (!sanitizedRaw.equals(rawLrc)) {
+            cleanupLegacyFixedNotice(info, id, LyricsCodec.NOTICE_FIXED);
+            cleanupLegacyFixedNotice(info, id, LyricsCodec.NOTICE_REPORTED);
+        }
+        if (cleanLrc.isEmpty() && !sanitizedRaw.isEmpty()) {
+            cleanLrc = sanitizedRaw;
+        }
+        if (!cleanLrc.isEmpty() && forceHostParse(candidate, cleanLrc, id)) {
+            effectiveDocument = cleanedDocumentForRaw(
+                    id, cleanLrc, effectiveDocument);
+            applyDocumentToRawData(candidate, effectiveDocument);
+            LpLog.info("community v0 repaired via host parser id=" + id
+                    + " " + describeLyricInfo(candidate));
+            return new RepairResult(candidate, effectiveDocument);
+        }
+        if (!sanitizedRaw.isEmpty() && !sanitizedRaw.equals(cleanLrc)
+                && forceHostParse(candidate, sanitizedRaw, id)) {
+            effectiveDocument = cleanedDocumentForRaw(
+                    id, sanitizedRaw, effectiveDocument);
+            applyDocumentToRawData(candidate, effectiveDocument);
+            LpLog.info("community v0 repaired via raw host parser id=" + id
+                    + " " + describeLyricInfo(candidate));
+            return new RepairResult(candidate, effectiveDocument);
+        }
+        LpLog.info("community v0 repair failed id=" + id
+                + " " + describeLyricInfo(candidate));
+        CommunityRepository.get().prefetch(id);
+        return new RepairResult(candidate, effectiveDocument);
+    }
+
+    private static LyricsDocument cleanedDocumentForRaw(long id, String rawLrc,
+                                                        LyricsDocument fallback) {
+        if (fallback != null && !fallback.getLrc().isEmpty()) {
+            return fallback.withoutYrc();
+        }
+        try {
+            return LyricsCodec.parseLrcText(id, rawLrc).withoutYrc();
+        } catch (Throwable t) {
+            int lines = LyricsCodec.countRenderableLrcLines(rawLrc);
+            if (lines <= 0) {
+                return null;
+            }
+            return new LyricsDocument(id, 1, rawLrc, "",
+                    "", "", "", "", "community", 1, lines);
+        }
+    }
+
+    private static void applyDocumentToRawData(Object info, LyricsDocument document) {
+        if (info == null || document == null) {
+            return;
+        }
+        try {
+            Object patched = sAdapter.buildPatchedLrcOnly(document);
+            sLyricInfoClass.getMethod("setRawData", sAdapter.dataClass)
+                    .invoke(info, patched);
+        } catch (Throwable t) {
+            LpLog.debug(ModuleSettings.load(),
+                    "apply repaired raw data failed id=" + document.getMusicId()
+                            + " " + t);
+        }
+    }
+
+    private static boolean forceHostParse(Object info, String lrc, long musicId) {
+        if (info == null || lrc == null || lrc.isEmpty()
+                || sParseLyricMethod == null) {
+            return false;
+        }
+        try {
+            Object raw = sParseLyricMethod.invoke(
+                    null, lrc, musicId, Boolean.TRUE, Boolean.FALSE);
+            if (!(raw instanceof Map)) {
+                return false;
+            }
+            Map<?, ?> parsed = (Map<?, ?>) raw;
+            Object sentences = parsed.get("sentences");
+            Object unscroll = parsed.get("isUnscroll");
+            if (!(sentences instanceof List)
+                    || Boolean.TRUE.equals(unscroll)
+                    || scrollableLineCount(sentences) <= 0) {
+                return false;
+            }
+            Object offset = parsed.get("offset");
+            if (offset instanceof Number) {
+                sLyricInfoClass.getMethod("setOffsetTime", long.class)
+                        .invoke(info, ((Number) offset).longValue());
+            }
+            sLyricInfoClass.getMethod("setSortLines", List.class)
+                    .invoke(info, sentences);
+            sLyricInfoClass.getMethod("setUnScrolling", boolean.class)
+                    .invoke(info, false);
+            try {
+                sLyricInfoClass.getMethod("setHasYrc", boolean.class)
+                        .invoke(info, false);
+            } catch (Throwable ignored) {
+            }
+            return true;
+        } catch (Throwable t) {
+            LpLog.error("forceHostParse", t);
+            return false;
+        }
+    }
+
+    private static String stripLegacyNotices(String lrc) {
+        if (lrc == null || lrc.isEmpty()) {
+            return "";
+        }
+        String clean = LyricsCodec.stripNoticeLines(lrc, LyricsCodec.NOTICE_FIXED);
+        return LyricsCodec.stripNoticeLines(clean, LyricsCodec.NOTICE_REPORTED);
+    }
+
+    private static void removeLegacyNoticeLines(Object info, long id) {
+        if (info == null || sCommonLyricLineClass == null) {
+            return;
+        }
+        try {
+            Object rawLines = sLyricInfoClass.getMethod("getSortLines").invoke(info);
+            if (!(rawLines instanceof List)) {
+                return;
+            }
+            @SuppressWarnings("unchecked")
+            List<Object> lines = (List<Object>) rawLines;
+            Method getContent = sCommonLyricLineClass.getMethod("getContent");
+            boolean fixed = false;
+            boolean reported = false;
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                Object line = lines.get(i);
+                if (line == null) {
+                    continue;
+                }
+                Object content = getContent.invoke(line);
+                String text = content == null ? "" : content.toString();
+                if (text.contains(LyricsCodec.NOTICE_FIXED)) {
+                    lines.remove(i);
+                    fixed = true;
+                } else if (text.contains(LyricsCodec.NOTICE_REPORTED)) {
+                    lines.remove(i);
+                    reported = true;
+                }
+            }
+            if (!fixed && !reported) {
+                return;
+            }
+            Method setIndex = sCommonLyricLineClass.getMethod("setIndex", int.class);
+            for (int i = 0; i < lines.size(); i++) {
+                Object line = lines.get(i);
+                if (line != null) {
+                    setIndex.invoke(line, i);
+                }
+            }
+            if (fixed) {
+                cleanupLegacyFixedNotice(info, id, LyricsCodec.NOTICE_FIXED);
+            }
+            if (reported) {
+                cleanupLegacyFixedNotice(info, id, LyricsCodec.NOTICE_REPORTED);
+            }
+            LpLog.info("removed legacy notice lines id=" + id
+                    + " fixed=" + fixed + " reported=" + reported);
+        } catch (Throwable t) {
+            LpLog.debug(ModuleSettings.load(),
+                    "remove legacy notice lines failed id=" + id + " " + t);
+        }
+    }
+
+    private static boolean isCommunityInfo(Object info) {
+        if (info == null || sLyricInfoClass == null) {
+            return false;
+        }
+        try {
+            Object value = sLyricInfoClass.getMethod("getLyricContributor").invoke(info);
+            return value != null && value.toString().contains("LyricPatch 社区");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean isUsableCommunityInfo(Object info) {
+        return isCommunityInfo(info) && isScrollableInfo(info);
+    }
+
+    private static boolean isScrollableInfo(Object info) {
+        if (info == null || sLyricInfoClass == null) {
+            return false;
+        }
+        try {
+            Object unscrolling = sLyricInfoClass.getMethod("isUnScrolling").invoke(info);
+            Object lines = sLyricInfoClass.getMethod("getSortLines").invoke(info);
+            return Boolean.FALSE.equals(unscrolling)
+                    && lines instanceof List
+                    && scrollableLineCount(lines) > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static int scrollableLineCount(Object rawLines) {
+        if (!(rawLines instanceof List) || sCommonLyricLineClass == null) {
+            return 0;
+        }
+        try {
+            Method getStart = sCommonLyricLineClass.getMethod("getStartTime");
+            Method getEnd = sCommonLyricLineClass.getMethod("getEndTime");
+            Method getContent = sCommonLyricLineClass.getMethod("getContent");
+            int count = 0;
+            for (Object line : (List<?>) rawLines) {
+                if (line == null) {
+                    continue;
+                }
+                Object content = getContent.invoke(line);
+                if (content == null) {
+                    continue;
+                }
+                String text = content.toString().trim();
+                if (text.isEmpty()
+                        || text.contains(LyricsCodec.NOTICE_FIXED)
+                        || text.contains(LyricsCodec.NOTICE_REPORTED)
+                        || text.contains("暂不支持滚动")
+                        || text.contains("不支持自动滚动")) {
+                    continue;
+                }
+                Object start = getStart.invoke(line);
+                Object end = getEnd.invoke(line);
+                if (!(start instanceof Number) || !(end instanceof Number)) {
+                    continue;
+                }
+                long startMs = ((Number) start).longValue();
+                long endMs = ((Number) end).longValue();
+                if (startMs >= 0L && endMs >= startMs) {
+                    count++;
+                }
+            }
+            return count;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private static void rememberCommunityInfo(long id, Object info) {
+        if (id <= 0L || !isUsableCommunityInfo(info)) {
+            return;
+        }
+        sCommunityInfoById.put(id, info);
+        if (sCommunityInfoById.size() <= MAX_COMMUNITY_INFO_IDS) {
+            return;
+        }
+        for (Long key : sCommunityInfoById.keySet()) {
+            if (key != id) {
+                sCommunityInfoById.remove(key);
+                break;
+            }
+        }
+    }
+
+    private static void rememberOfficialScrollable(long id, Object info) {
+        if (id <= 0L) {
+            return;
+        }
+        sOfficialScrollableById.put(id, info);
+        if (sOfficialScrollableById.size() <= MAX_COMMUNITY_INFO_IDS) {
+            return;
+        }
+        for (Long key : sOfficialScrollableById.keySet()) {
+            if (key != id) {
+                sOfficialScrollableById.remove(key);
+                break;
+            }
         }
     }
 
@@ -567,11 +1147,20 @@ final class LyricPatchEngine {
      */
     private static void refreshIfCurrent(long musicId, LyricsDocument document) {
         try {
-            if (sAdapter == null || musicId != sLastStateId) {
+            if (sAdapter == null || musicId <= 0L) {
                 return;
             }
-            Object state = sLastState;
-            Method v0 = sV0Method;
+            if (sOfficialScrollableById.get(musicId) != null) {
+                LpLog.info("skip community refresh; official lyric already scrollable id="
+                        + musicId);
+                return;
+            }
+            PlaybackSnapshot snapshot = sPlaybackById.get(musicId);
+            if (snapshot == null) {
+                return;
+            }
+            Object state = snapshot.state;
+            Method v0 = snapshot.v0Method;
             if (state == null || v0 == null) {
                 return;
             }
@@ -581,12 +1170,32 @@ final class LyricPatchEngine {
             }
             Object patched = sAdapter.buildPatched(document);
             Object info = invokeOriginal(v0, manager, patched, state);
+            RepairResult repaired = repairCommunityInfo(manager, v0, state,
+                    patched, info, musicId, document);
+            info = repaired.info;
             if (info == null) {
                 return;
             }
-            publishLyricInfo(manager, info, musicId);
-            schedulePersist(document);
-            LpLog.info("refresh after async fetch id=" + musicId);
+            if (!isUsableCommunityInfo(info)) {
+                LpLog.info("async community still unusable id=" + musicId
+                        + " " + describeLyricInfo(info));
+                return;
+            }
+            rememberCommunityInfo(musicId, info);
+            boolean current = isCurrentPlayback(musicId);
+            if (current) {
+                publishLyricInfo(manager, info, musicId);
+            } else {
+                // Preloading B must not notify the lyric views showing A, but
+                // B's cache still needs the community object so switching to
+                // B cannot hit a stale unscrolling LRU entry.
+                rewriteLyricCache(manager, info, musicId);
+            }
+            schedulePersist(repaired.document == null
+                    ? document : repaired.document, current);
+            LpLog.info("refresh after async fetch id=" + musicId
+                    + " current=" + current
+                    + " " + describeLyricInfo(info));
         } catch (Throwable t) {
             LpLog.error("refreshIfCurrent", t);
         }
@@ -600,15 +1209,20 @@ final class LyricPatchEngine {
      */
     private static void refreshReportedNotice(long musicId) {
         try {
+            PlaybackSnapshot snapshot = sPlaybackById.get(musicId);
             LpLog.info("report notice refresh id=" + musicId
+                    + " currentId=" + sCurrentPlaybackId
                     + " stateId=" + sLastStateId
-                    + " officialId=" + sLastOfficialDataId
-                    + " hasOfficial=" + (sLastOfficialData != null));
-            if (sAdapter == null || musicId != sLastStateId) {
+                    + " hasSnapshot=" + (snapshot != null)
+                    + " hasOfficial="
+                    + (snapshot != null && snapshot.officialData != null));
+            if (sAdapter == null || musicId <= 0L
+                    || !isCurrentPlayback(musicId)
+                    || snapshot == null) {
                 return;
             }
-            Object source = sLastOfficialData;
-            if (source == null || sLastOfficialDataId != musicId) {
+            Object source = snapshot.officialData;
+            if (source == null) {
                 return;
             }
             if (CommunityRepository.get().cached(musicId) != null) {
@@ -617,8 +1231,8 @@ final class LyricPatchEngine {
             if (sAdapter.weightOf(source) != 0 || !sAdapter.isKnownOfficialZero(source)) {
                 return;
             }
-            Object state = sLastState;
-            Method v0 = sV0Method;
+            Object state = snapshot.state;
+            Method v0 = snapshot.v0Method;
             if (state == null || v0 == null) {
                 return;
             }
@@ -875,7 +1489,11 @@ final class LyricPatchEngine {
                 contributor = value.toString();
             }
             if (contributor != null && contributor.contains("LyricPatch 社区")) {
-                return LyricsCodec.NOTICE_FIXED;
+                if (isUsableCommunityInfo(info)) {
+                    return LyricsCodec.NOTICE_FIXED;
+                }
+                LpLog.info("community notice suppressed id=" + id
+                        + " " + describeLyricInfo(info));
             }
         } catch (Throwable ignored) {
         }
@@ -986,23 +1604,7 @@ final class LyricPatchEngine {
     }
 
     private static void publishLyricInfo(Object manager, Object info, long musicId) {
-        try {
-            Method i0 = sManagerClass.getMethod("I0", sLyricInfoClass);
-            Method setMode = sLyricInfoClass.getMethod("setMode", int.class);
-            // I0() keys the LRU cache by (musicId, info.getMode()). The lyric
-            // view looks the entry up with mode 11 (LRC) or 15 (LRC + YRC),
-            // while a freshly built LyricInfo still has mode 0. Store it under
-            // both view keys; otherwise the view keeps hitting the stale
-            // unscrolling entry that was cached before the community lyric
-            // arrived (cold start with an official weight-0 LrcCache).
-            setMode.invoke(info, 11);
-            i0.invoke(manager, info);
-            setMode.invoke(info, 15);
-            i0.invoke(manager, info);
-            LpLog.debug(ModuleSettings.load(), "publish lru modes id=" + musicId);
-        } catch (Throwable t) {
-            LpLog.error("refresh I0", t);
-        }
+        rewriteLyricCache(manager, info, musicId);
         try {
             reattachListenerList(manager, musicId);
             Method o0 = sManagerClass.getDeclaredMethod(
@@ -1016,13 +1618,46 @@ final class LyricPatchEngine {
         }
     }
 
+    private static void rewriteLyricCache(Object manager, Object info, long musicId) {
+        if (manager == null || info == null) {
+            return;
+        }
+        int finalMode = 11;
+        try {
+            Object value = sLyricInfoClass.getMethod("getMode").invoke(info);
+            if (value instanceof Number && ((Number) value).intValue() > 0) {
+                finalMode = ((Number) value).intValue();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method i0 = sManagerClass.getMethod("I0", sLyricInfoClass);
+            Method setMode = sLyricInfoClass.getMethod("setMode", int.class);
+            // I0() keys the LRU cache by (musicId, info.getMode()). The lyric
+            // views look entries up with modes 9, 11, 13 and 15. A freshly
+            // built LyricInfo still has mode 0, so store it under every view
+            // key; otherwise one component keeps hitting the stale
+            // unscrolling entry that was cached before the community lyric.
+            int[] modes = {9, 11, 13, 15};
+            for (int mode : modes) {
+                setMode.invoke(info, mode);
+                i0.invoke(manager, info);
+            }
+            setMode.invoke(info, finalMode);
+            LpLog.debug(ModuleSettings.load(), "publish lru modes id=" + musicId);
+        } catch (Throwable t) {
+            LpLog.error("refresh I0", t);
+        }
+    }
+
     /**
      * LrcLoaderManager drops its listener map entry after the first
      * onLrcLoaded delivery. A late refresh would then be ignored by o0().
      * Rebuild a fresh list from the strong listener refs captured at F0()
      * before notifying; the host removes the temporary map entry afterwards.
      */
-    private static void captureListenerList(Object manager, long musicId) {
+    private static void captureListenerList(Object manager, long musicId,
+                                            PlaybackSnapshot snapshot) {
         try {
             Field field = findListenerMapField(manager, musicId);
             if (field == null) {
@@ -1031,9 +1666,8 @@ final class LyricPatchEngine {
             Object mapObject = field.get(manager);
             if (mapObject instanceof Map) {
                 Object list = ((Map<?, ?>) mapObject).get(musicId);
-                if (list != null) {
-                    sLastListenerList = list;
-                    sLastListenerListId = musicId;
+                if (list != null && snapshot != null) {
+                    snapshot.listenerList = list;
                     LpLog.debug(ModuleSettings.load(),
                             "captured listeners id=" + musicId
                                     + " field=" + field.getName()
@@ -1047,7 +1681,8 @@ final class LyricPatchEngine {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void reattachListenerList(Object manager, long musicId) {
-        Object list = sLastListenerList;
+        PlaybackSnapshot snapshot = sPlaybackById.get(musicId);
+        Object list = snapshot == null ? null : snapshot.listenerList;
         if (manager == null) {
             return;
         }
@@ -1089,7 +1724,7 @@ final class LyricPatchEngine {
                         + " registered=" + fresh.size());
                 return;
             }
-            if (list == null || sLastListenerListId != musicId) {
+            if (list == null) {
                 return;
             }
             if (!map.containsKey(musicId)) {
@@ -1294,8 +1929,15 @@ final class LyricPatchEngine {
             Object type = sLyricInfoClass.getMethod("getLyricInfoType").invoke(info);
             Object unscrolling = sLyricInfoClass.getMethod("isUnScrolling").invoke(info);
             Object rawLines = sLyricInfoClass.getMethod("getSortLines").invoke(info);
+            Object mode = sLyricInfoClass.getMethod("getMode").invoke(info);
+            Object contributor = sLyricInfoClass.getMethod("getLyricContributor").invoke(info);
             int lines = rawLines instanceof List ? ((List<?>) rawLines).size() : -1;
-            return "type=" + type + " unscrolling=" + unscrolling + " lines=" + lines;
+            return "type=" + type
+                    + " unscrolling=" + unscrolling
+                    + " lines=" + lines
+                    + " scrollable=" + scrollableLineCount(rawLines)
+                    + " mode=" + mode
+                    + " contributor=" + (contributor == null ? "" : contributor);
         } catch (Throwable t) {
             return "state=unreadable(" + t.getClass().getSimpleName() + ")";
         }
@@ -1312,9 +1954,14 @@ final class LyricPatchEngine {
     }
 
     private static void schedulePersist(final LyricsDocument document) {
+        schedulePersist(document, true);
+    }
+
+    private static void schedulePersist(final LyricsDocument document,
+                                        final boolean showToast) {
         final long id = document.getMusicId();
         LyricsDocument previous = sPersisted.get(id);
-        if (previous == document) {
+        if (sameDocument(previous, document)) {
             return;
         }
         sPersisted.put(id, document);
@@ -1325,7 +1972,8 @@ final class LyricPatchEngine {
             @Override
             public void run() {
                 if (persistNow(document)) {
-                    if (sPatchToastShown.putIfAbsent(id, Boolean.TRUE) == null) {
+                    if (showToast
+                            && sPatchToastShown.putIfAbsent(id, Boolean.TRUE) == null) {
                         LpToast.show(ModuleSettings.load(),
                                 "LyricPatch：歌词已补全（ID " + id + "）");
                     }
@@ -1334,6 +1982,24 @@ final class LyricPatchEngine {
                 }
             }
         });
+    }
+
+    private static boolean sameDocument(LyricsDocument left, LyricsDocument right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null || right == null) {
+            return false;
+        }
+        return left.getMusicId() == right.getMusicId()
+                && left.getWeight() == right.getWeight()
+                && left.getVersion() == right.getVersion()
+                && left.getLrc().equals(right.getLrc())
+                && left.getYrc().equals(right.getYrc())
+                && left.getLrcTranslation().equals(right.getLrcTranslation())
+                && left.getYrcTranslation().equals(right.getYrcTranslation())
+                && left.getLrcRomanization().equals(right.getLrcRomanization())
+                && left.getYrcRomanization().equals(right.getYrcRomanization());
     }
 
     private static boolean persistNow(LyricsDocument document) {

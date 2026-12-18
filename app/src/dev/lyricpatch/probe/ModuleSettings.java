@@ -7,7 +7,7 @@ import android.content.SharedPreferences;
  */
 final class ModuleSettings {
     static final String MODULE_PACKAGE = "dev.lyricpatch.probe";
-    static final String VERSION_NAME = "1.4";
+    static final String VERSION_NAME = "1.5";
 
     final boolean enabled;
     final boolean writeLyricon;
@@ -47,7 +47,10 @@ final class ModuleSettings {
             }
             String savedDomain = prefs.getString(SettingsKeys.KEY_WORKER_DOMAIN, "");
             String legacyReportUrl = prefs.getString(SettingsKeys.KEY_REPORT_URL, "");
-            boolean autoReport = prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false);
+            boolean cloudLibraryEnabled = prefs.getBoolean(
+                    SettingsKeys.KEY_CLOUD_LIBRARY_ENABLED, true);
+            boolean autoReport = cloudLibraryEnabled
+                    && prefs.getBoolean(SettingsKeys.KEY_AUTO_REPORT, false);
             String localMode = prefs.getString(
                     SettingsKeys.KEY_LOCAL_LIBRARY_MODE,
                     SettingsKeys.LOCAL_LIBRARY_MODE_MODULE);
@@ -60,7 +63,7 @@ final class ModuleSettings {
                     SettingsKeys.migrateAutoReport(
                             savedDomain, legacyReportUrl, autoReport),
                     SettingsKeys.migrateWorkerBase(savedDomain, legacyReportUrl),
-                    prefs.getBoolean(SettingsKeys.KEY_CLOUD_LIBRARY_ENABLED, true),
+                    cloudLibraryEnabled,
                     prefs.getBoolean(SettingsKeys.KEY_LOCAL_LIBRARY_ENABLED, true),
                     localMode,
                     localDir);

@@ -12,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 
 /** Reads the latest public GitHub Release and compares it with this build. */
 final class UpdateChecker {
+    static final String REPOSITORY_URL =
+            "https://github.com/Alnitak44/LyricComplete";
     private static final String RELEASES_API =
             "https://api.github.com/repos/Alnitak44/LyricComplete/releases/latest";
     private static final int CONNECT_TIMEOUT_MS = 6000;

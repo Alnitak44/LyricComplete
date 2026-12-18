@@ -87,4 +87,13 @@ public final class LyricsDocument {
     public int getLineCount() {
         return lineCount;
     }
+
+    public LyricsDocument withoutYrc() {
+        if (yrc.isEmpty() && yrcTranslation.isEmpty() && yrcRomanization.isEmpty()) {
+            return this;
+        }
+        return new LyricsDocument(musicId, 1, lrc, "",
+                lrcTranslation, "", lrcRomanization, "",
+                source, version, lineCount);
+    }
 }

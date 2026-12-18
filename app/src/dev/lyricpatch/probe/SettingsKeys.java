@@ -129,6 +129,10 @@ public final class SettingsKeys {
         return normalizeWorkerBaseOrDefault(baseUrl) + "/report";
     }
 
+    public static boolean isOfficialWorkerBase(String baseUrl) {
+        return DEFAULT_WORKER_BASE_URL.equals(normalizeWorkerBase(baseUrl));
+    }
+
     public static String normalizeLocalLibraryMode(String value) {
         return LOCAL_LIBRARY_MODE_CUSTOM.equals(value)
                 ? LOCAL_LIBRARY_MODE_CUSTOM : LOCAL_LIBRARY_MODE_MODULE;

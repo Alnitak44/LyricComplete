@@ -57,7 +57,8 @@ final class ReportClient {
      * document. Never throws, never blocks the caller.
      */
     void report(long musicId, ModuleSettings settings) {
-        if (musicId <= 0L || settings == null || !settings.autoReport) {
+        if (musicId <= 0L || settings == null || !settings.autoReport
+                || !settings.cloudLibraryEnabled) {
             return;
         }
         final String url = settings.reportUrl;
@@ -174,6 +175,9 @@ final class ReportClient {
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("User-Agent", "LyricPatch/" + ModuleSettings.VERSION_NAME);
+            if (SettingsKeys.isOfficialWorkerBase(settings.workerBaseUrl)) {
+                ReportAuth.applyHeaders(connection, target, bytes);
+            }
             connection.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream output = connection.getOutputStream()) {
                 output.write(bytes);

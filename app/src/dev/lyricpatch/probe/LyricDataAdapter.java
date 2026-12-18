@@ -11,10 +11,8 @@ import dev.lyricpatch.probe.core.LyricsDocument;
  * limits the amount of host code that has to match a specific app version.
  */
 final class LyricDataAdapter {
-    private static final Pattern LRC_TIME_LINE =
-            Pattern.compile("(?m)^\\[\\d{1,3}:\\d{1,2}(?:[.:]\\d+)?\\]");
-    private static final Pattern YRC_TIME_LINE =
-            Pattern.compile("(?m)^\\[\\d+,\\d+\\]");
+    private static final Pattern PURE_PLACEHOLDER_LINE =
+            Pattern.compile("(?m)^\\[\\d{1,2}:\\d{1,2}(?:[.:]\\d{1,3})?\\](.*)$");
 
     final Class<?> dataClass;
     final Class<?> infoTypeClass;
@@ -26,6 +24,7 @@ final class LyricDataAdapter {
     private final Method isPureMusic;
     private final Method getLyricInfoType;
     private final Method getMusicId;
+    private final Method getLyricUserName;
 
     private final Method setLrc;
     private final Method setYrc;
@@ -64,6 +63,7 @@ final class LyricDataAdapter {
         isPureMusic = dataClass.getMethod("isPureMusic");
         getLyricInfoType = dataClass.getMethod("getLyricInfoType");
         getMusicId = dataClass.getMethod("getMusicId");
+        getLyricUserName = dataClass.getMethod("getLyricUserName");
 
         setLrc = dataClass.getMethod("setLrc", String.class);
         setYrc = dataClass.getMethod("setYrc", String.class);
@@ -113,6 +113,19 @@ final class LyricDataAdapter {
         }
     }
 
+    String getLyricUserName(Object data) {
+        try {
+            Object value = getLyricUserName.invoke(data);
+            return value == null ? "" : String.valueOf(value);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    boolean isCommunityData(Object data) {
+        return getLyricUserName(data).contains("LyricPatch 社区");
+    }
+
     /**
      * Returns 2 for word-timed, 1 for scrolling LRC, 0 for no timed lyrics /
      * no lyrics, -2 for pure-music placeholder (skip completely), and -1 when
@@ -128,12 +141,14 @@ final class LyricDataAdapter {
             }
             String yrc = asString(getYrc.invoke(data));
             int yrcVersion = asInt(getYrcVersion.invoke(data));
-            if (yrcVersion > 0 && yrc != null && YRC_TIME_LINE.matcher(yrc).find()) {
+            if (yrcVersion > 0
+                    && LyricsCodec.countHostCompatibleYrcLines(yrc) > 0) {
                 return 2;
             }
             String lrc = asString(getLrc.invoke(data));
             int lrcVersion = asInt(getLrcVersion.invoke(data));
-            if (lrcVersion > 0 && lrc != null && LRC_TIME_LINE.matcher(lrc).find()) {
+            if (lrcVersion > 0
+                    && LyricsCodec.countRenderableLrcLines(lrc) > 0) {
                 if (isPurePlaceholder(lrc)) {
                     return -2;
                 }
@@ -163,26 +178,46 @@ final class LyricDataAdapter {
     }
 
     Object buildPatched(LyricsDocument doc) throws Exception {
+        return buildPatched(doc, true);
+    }
+
+    /**
+     * LRC-only variant used as a fallback when the host parser rejects or
+     * mis-parses an otherwise valid YRC payload.
+     */
+    Object buildPatchedLrcOnly(LyricsDocument doc) throws Exception {
+        return buildPatched(doc, false);
+    }
+
+    private Object buildPatched(LyricsDocument doc, boolean includeYrc) throws Exception {
         Object data = dataClass.getDeclaredConstructor().newInstance();
+        String yrc = includeYrc ? doc.getYrc() : "";
+        if (!yrc.isEmpty()
+                && LyricsCodec.countHostCompatibleYrcLines(yrc) <= 0) {
+            yrc = "";
+        }
+        boolean hasYrc = includeYrc && !yrc.isEmpty();
         int lrcVersion = doc.getLrc().isEmpty() ? 0 : Math.max(1, doc.getVersion());
-        int yrcVersion = doc.getYrc().isEmpty() ? 0 : Math.max(1, doc.getVersion());
+        int yrcVersion = yrc.isEmpty() ? 0 : Math.max(1, doc.getVersion());
         int lrcTransVersion = doc.getLrcTranslation().isEmpty() ? 0 : 1;
-        int yrcTransVersion = doc.getYrcTranslation().isEmpty() ? 0 : 1;
+        int yrcTransVersion = hasYrc && !doc.getYrcTranslation().isEmpty() ? 1 : 0;
         int lrcRomeVersion = doc.getLrcRomanization().isEmpty() ? 0 : 1;
-        int yrcRomeVersion = doc.getYrcRomanization().isEmpty() ? 0 : 1;
+        int yrcRomeVersion = hasYrc && !doc.getYrcRomanization().isEmpty() ? 1 : 0;
 
         setMusicId.invoke(data, doc.getMusicId());
         setLrc.invoke(data, doc.getLrc());
-        setYrc.invoke(data, doc.getYrc());
+        setYrc.invoke(data, yrc);
         setLrcVersion.invoke(data, lrcVersion);
         setYrcVersion.invoke(data, yrcVersion);
         setLrcTranslateLyric.invoke(data, doc.getLrcTranslation());
         setLrcTranslateVersion.invoke(data, lrcTransVersion);
-        setYrcTranslateLyric.invoke(data, doc.getYrcTranslation());
+        setYrcTranslateLyric.invoke(data,
+                hasYrc ? doc.getYrcTranslation() : "");
         setYrcTranslateVersion.invoke(data, yrcTransVersion);
         setLrcRomeLyric.invoke(data, doc.getLrcRomanization());
         setLrcRomeVersion.invoke(data, lrcRomeVersion);
-        setYrcRomeLyric.invoke(data, doc.getYrcRomanization());
+        setYrcRomeLyric.invoke(data,
+                hasYrc ? doc.getYrcRomanization() : "");
         setYrcRomeVersion.invoke(data, yrcRomeVersion);
         setPureMusic.invoke(data, false);
         setQfy.invoke(data, false);
@@ -295,9 +330,7 @@ final class LyricDataAdapter {
         if (lrc == null || lrc.isEmpty()) {
             return false;
         }
-        java.util.regex.Matcher matcher =
-                Pattern.compile("(?m)^\\[\\d{1,3}:\\d{1,2}(?:[.:]\\d+)?\\](.*)$")
-                        .matcher(lrc);
+        java.util.regex.Matcher matcher = PURE_PLACEHOLDER_LINE.matcher(lrc);
         int timed = 0;
         boolean allPlaceholder = true;
         while (matcher.find()) {

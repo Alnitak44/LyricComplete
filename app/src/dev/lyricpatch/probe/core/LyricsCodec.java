@@ -26,9 +26,11 @@ public final class LyricsCodec {
     private static final int MAX_WORDS_PER_LINE = 2000;
 
     private static final Pattern LRC_TIME_LINE = Pattern.compile(
-            "^\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\](.*)$");
+            "^\\[(\\d{1,2}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\](.*)$");
     private static final Pattern LRC_TAG = Pattern.compile(
-            "\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]");
+            "\\[(\\d{1,2}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]");
+    private static final Pattern LRC_JSON_TIME_LINE = Pattern.compile(
+            "^\\s*\\{\\s*\"t\"\\s*:\\s*-?\\d+.*\"c\"\\s*:");
     private static final Pattern LRC_METADATA = Pattern.compile(
             "^\\[[A-Za-z#]+:[^\\]]*\\]$");
     private static final Pattern LRC_JSON_TIME_ZERO = Pattern.compile(
@@ -36,7 +38,9 @@ public final class LyricsCodec {
     private static final Pattern YRC_TIME_LINE = Pattern.compile(
             "^\\[(\\d+),(\\d+)\\](.*)$");
     private static final Pattern YRC_WORD_TAG = Pattern.compile(
-            "\\((\\d+),(\\d+),(\\d+)\\)");
+            "\\(([0-9,，]+)\\)");
+    private static final Pattern YRC_WORD_SEGMENT = Pattern.compile(
+            "\\(([0-9,，]+)\\)([^\\(]+)");
 
     private LyricsCodec() {
     }
@@ -116,6 +120,34 @@ public final class LyricsCodec {
             return parseStructuredLines(requestedId, obj, lines, source, version);
         }
         return parseRawStrings(requestedId, obj, source, version);
+    }
+
+    /**
+     * Parses a plain LRC payload that may also contain NetEase JSON credit
+     * lines. Used when repairing a legacy LrcCache row directly from its raw
+     * lyric text.
+     */
+    public static LyricsDocument parseLrcText(long requestedId, String text)
+            throws FormatException {
+        if (text == null) {
+            throw new FormatException("LRC payload is null");
+        }
+        if (text.length() > MAX_INPUT_CHARS) {
+            throw new FormatException("LRC payload is too large: " + text.length());
+        }
+        String cleaned = stripBom(text).trim();
+        if (cleaned.isEmpty()) {
+            throw new FormatException("LRC payload is empty");
+        }
+        return parsePlainLrc(requestedId, cleaned);
+    }
+
+    public static int countRenderableLrcLines(String text) {
+        return countLrcLines(text);
+    }
+
+    public static int countHostCompatibleYrcLines(String text) {
+        return countYrcLines(text);
     }
 
     /**
@@ -298,7 +330,8 @@ public final class LyricsCodec {
                 pos = matcher.end();
             }
             if (starts.isEmpty()) {
-                if (LRC_METADATA.matcher(line).matches()) {
+                if (LRC_METADATA.matcher(line).matches()
+                        || LRC_JSON_TIME_LINE.matcher(line).find()) {
                     continue;
                 }
                 throw new FormatException("not a timed LRC line: " + (i + 1));
@@ -417,6 +450,9 @@ public final class LyricsCodec {
             if (line.start < 0) {
                 throw new FormatException("lines[" + i + "] has no start time");
             }
+            if (line.start >= 100L * 60L * 1000L) {
+                throw new FormatException("lines[" + i + "] exceeds the host timestamp limit");
+            }
             parsed.add(line);
         }
 
@@ -527,6 +563,9 @@ public final class LyricsCodec {
         }
         if (!hasYrc) {
             yrc = "";
+        } else if (!isHostCompatibleYrc(yrc)) {
+            yrc = "";
+            hasYrc = false;
         }
         if (isPurePlaceholder(lrc)) {
             throw new FormatException("payload is a pure-music placeholder");
@@ -584,7 +623,7 @@ public final class LyricsCodec {
         return "";
     }
 
-    private static String formatTimedArray(JSONArray array) {
+    private static String formatTimedArray(JSONArray array) throws FormatException {
         if (array == null || array.length() == 0) {
             return "";
         }
@@ -599,6 +638,9 @@ public final class LyricsCodec {
             String text = sanitizeInlineText(textOrEmpty(item, "text")).trim();
             if (start < 0 || text.isEmpty()) {
                 continue;
+            }
+            if (start >= 100L * 60L * 1000L) {
+                throw new FormatException("translation/romanization timestamp exceeds host limit");
             }
             lines.add(new SimpleLine(start, text));
         }
@@ -692,6 +734,7 @@ public final class LyricsCodec {
             root.put("lrcTranslateVersion", doc.getLrcTranslation().isEmpty() ? 0 : 1);
             root.put("lrcVersion", doc.getLrc().isEmpty() ? 0 : 1);
             root.put("lyricInfoType", "Lyric_Loaded_Or_Update");
+            root.put("lyricUserName", "LyricPatch 社区");
             root.put("lyricUserId", 0);
             root.put("lyricUserOffset", -1);
             root.put("lyricUserTime", 0);
@@ -700,6 +743,7 @@ public final class LyricsCodec {
             root.put("pureMusic", false);
             root.put("qfy", false);
             root.put("transUserId", 0);
+            root.put("transUserName", "LyricPatch 社区");
             root.put("transUserTime", 0);
             root.put("videoLrc", "");
             root.put("videoLrcVersion", 0);
@@ -731,7 +775,11 @@ public final class LyricsCodec {
             } catch (NumberFormatException e) {
                 continue;
             }
-            String text = YRC_WORD_TAG.matcher(matcher.group(3)).replaceAll("").trim();
+            String rest = matcher.group(3);
+            if (!isUsableYrcRest(rest)) {
+                continue;
+            }
+            String text = YRC_WORD_TAG.matcher(rest).replaceAll("").trim();
             if (text.isEmpty()) {
                 continue;
             }
@@ -746,12 +794,46 @@ public final class LyricsCodec {
         }
         int count = 0;
         for (String line : text.split("\\r?\\n", -1)) {
-            Matcher matcher = LRC_TIME_LINE.matcher(line);
-            if (matcher.matches() && !matcher.group(4).trim().isEmpty()) {
-                count++;
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()
+                    || LRC_METADATA.matcher(trimmed).matches()
+                    || LRC_JSON_TIME_LINE.matcher(trimmed).find()) {
+                continue;
             }
+            Matcher matcher = LRC_TAG.matcher(trimmed);
+            boolean hasTag = false;
+            boolean valid = true;
+            int end = 0;
+            while (matcher.find()) {
+                int seconds;
+                try {
+                    seconds = Integer.parseInt(matcher.group(2));
+                } catch (NumberFormatException e) {
+                    valid = false;
+                    break;
+                }
+                if (seconds < 0 || seconds > 59) {
+                    valid = false;
+                    break;
+                }
+                hasTag = true;
+                end = matcher.end();
+            }
+            if (!valid || !hasTag) {
+                continue;
+            }
+            String lyric = trimmed.substring(end).trim();
+            if (lyric.isEmpty()
+                    || (lyric.startsWith("[") && lyric.endsWith("]"))) {
+                continue;
+            }
+            count++;
         }
         return count;
+    }
+
+    private static boolean isHostCompatibleYrc(String text) {
+        return countYrcLines(text) > 0;
     }
 
     private static int countYrcLines(String text) {
@@ -760,20 +842,81 @@ public final class LyricsCodec {
         }
         int count = 0;
         for (String line : text.split("\\r?\\n", -1)) {
-            Matcher matcher = YRC_TIME_LINE.matcher(line);
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()
+                    || (trimmed.startsWith("{") && trimmed.endsWith("}"))) {
+                continue;
+            }
+            if (!hasSafeYrcNumbers(trimmed)) {
+                return -1;
+            }
+            Matcher matcher = YRC_TIME_LINE.matcher(trimmed);
             if (!matcher.matches()) {
                 continue;
             }
+            try {
+                long start = Long.parseLong(matcher.group(1));
+                long duration = Long.parseLong(matcher.group(2));
+                if (start < 0L || duration < 0L
+                        || start > Integer.MAX_VALUE
+                        || duration > Integer.MAX_VALUE
+                        || start + duration > Integer.MAX_VALUE) {
+                    return -1;
+                }
+            } catch (NumberFormatException e) {
+                return -1;
+            }
             String rest = matcher.group(3);
-            if (rest.isEmpty()) {
+            if (!isUsableYrcRest(rest)) {
                 continue;
             }
-            String stripped = YRC_WORD_TAG.matcher(rest).replaceAll("").trim();
-            if (!stripped.isEmpty()) {
-                count++;
-            }
+            count++;
         }
         return count;
+    }
+
+    /**
+     * Matches the host's YRC parser closely enough to reject payloads that
+     * would otherwise produce an empty scroll list or throw on huge numbers.
+     */
+    private static boolean hasSafeYrcNumbers(String text) {
+        if (text == null || text.isEmpty()) {
+            return true;
+        }
+        Matcher tags = YRC_WORD_TAG.matcher(text);
+        while (tags.find()) {
+            String[] values = tags.group(1).split("[,，]", -1);
+            for (String value : values) {
+                if (!value.matches("\\d+")) {
+                    continue;
+                }
+                try {
+                    if (Long.parseLong(value) > Integer.MAX_VALUE) {
+                        return false;
+                    }
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean isUsableYrcRest(String rest) {
+        if (rest == null || rest.isEmpty()) {
+            return false;
+        }
+        if (!hasSafeYrcNumbers(rest)) {
+            return false;
+        }
+        Matcher segment = YRC_WORD_SEGMENT.matcher(rest);
+        while (segment.find()) {
+            if (segment.group(1).matches(".*\\d.*")
+                    && !segment.group(2).trim().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isPurePlaceholder(String lrc) {
